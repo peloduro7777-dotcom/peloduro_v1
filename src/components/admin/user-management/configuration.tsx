@@ -125,13 +125,13 @@ export default function Configuration() {
     setDbProvider(getCurrentProvider());
   }, []);
   
-  // Progreso de reinicio del sistema (eliminación)
-  const [showResetProgressModal, setShowResetProgressModal] = useState(false);
-  const [resetSystemProgress, setResetSystemProgress] = useState<{ phase: string; current: number; total: number }>({
-    phase: 'Preparando…',
-    current: 0,
-    total: 13,
-  });
+  // Progreso de reinicio del sistema (eliminación) - ✅ ELIMINADO: Sección Reiniciar Sistema removida
+  // const [showResetProgressModal, setShowResetProgressModal] = useState(false);
+  // const [resetSystemProgress, setResetSystemProgress] = useState<{ phase: string; current: number; total: number }>({
+  //   phase: 'Preparando…',
+  //   current: 0,
+  //   total: 13,
+  // });
 
   // Interceptor defensivo: normaliza a snake_case cualquier request REST a Supabase
   useEffect(() => {
@@ -1722,9 +1722,9 @@ export default function Configuration() {
     }
   };
   // (Estados principales definidos al inicio para disponibilidad en handlers previos)
-  const [showResetDialog, setShowResetDialog] = useState(false);
+  // const [showResetDialog, setShowResetDialog] = useState(false); // ✅ ELIMINADO: Sección Reiniciar Sistema removida
   // ✅ Confirmación para botón Reiniciar Sistema en Configuración
-  const [showResetConfirm, setShowResetConfirm] = useState(false);
+  // const [showResetConfirm, setShowResetConfirm] = useState(false); // ✅ ELIMINADO: Sección Reiniciar Sistema removida
   // Worker para importación de asistencia
   const attendanceWorkerRef = useRef<Worker | null>(null);
   // Diálogo de resumen al completar importación de asistencia
@@ -6717,202 +6717,12 @@ export default function Configuration() {
     }
   };
 
+  // ✅ FUNCIÓN ELIMINADA: resetAllData - La sección "Reiniciar Sistema" fue removida de la UI
+  /*
   const resetAllData = async () => {
-    try {
-      // Mostrar ventana de progreso
-      const STEP_TOTAL = 6; // Simplificado a 6 pasos claros
-      setShowResetProgressModal(true);
-      setResetSystemProgress({ phase: t('configResetStarting', 'Iniciando reinicio…'), current: 0, total: STEP_TOTAL });
-      
-      // Helper: avanzar un paso con mensaje
-      const advance = async (phase: string) => {
-        setResetSystemProgress(prev => ({ 
-          phase, 
-          current: Math.min(prev.current + 1, STEP_TOTAL), 
-          total: STEP_TOTAL 
-        }));
-        await new Promise(res => setTimeout(res, 100)); // dar tiempo al render
-      };
-
-      // Cerrar diálogo de confirmación si estaba abierto
-      try { setShowResetDialog(false); } catch {}
-      
-      console.log('🗑️ [RESET] Iniciando eliminación completa del sistema...');
-
-      // 1) Limpiar SQL/Firebase (calificaciones y asistencia)
-      await advance(t('configResetPhaseSQL', 'Limpiando Base de Datos (SQL)…'));
-      try {
-        // Timeout de 10 segundos para cada operación SQL
-        const sqlTimeout = (promise: Promise<any>) => {
-          return Promise.race([
-            promise,
-            new Promise((_, reject) => 
-              setTimeout(() => reject(new Error('SQL operation timeout')), 10000)
-            )
-          ]);
-        };
-        
-        if (clearAllSQLData) {
-          console.log('🗑️ [RESET] Limpiando calificaciones SQL...');
-          await sqlTimeout(clearAllSQLData()).catch(err => 
-            console.warn('⚠️ [RESET] Timeout/error limpiando calificaciones:', err)
-          );
-        }
-        
-        if (typeof clearAllAttendance === 'function') {
-          console.log('🗑️ [RESET] Limpiando asistencia SQL...');
-          await sqlTimeout(clearAllAttendance()).catch(err => 
-            console.warn('⚠️ [RESET] Timeout/error limpiando asistencia:', err)
-          );
-        }
-        
-        console.log('✅ [RESET] Limpieza SQL completada (o saltada por timeout)');
-      } catch (e) {
-        console.warn('⚠️ [RESET] Error limpiando SQL (continuando):', e);
-      }
-
-      // 2) Limpiar todas las claves de localStorage
-      await advance(t('configResetPhaseMainKeys', 'Eliminando todos los datos locales…'));
-      console.log('🗑️ [RESET] Limpiando localStorage...');
-      
-      try {
-        // Recolectar TODAS las claves relacionadas con smart-student
-        const keysToRemove: string[] = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && (
-            key.startsWith('smart-student-') || 
-            key.startsWith('admin-') ||
-            key.includes('smart-') ||
-            key.includes('test-grades') ||
-            key.includes('attendance')
-          )) {
-            keysToRemove.push(key);
-          }
-        }
-        
-        console.log(`🗑️ [RESET] Encontradas ${keysToRemove.length} claves para eliminar`);
-        
-        // Eliminar en lotes para no congelar la UI
-        const BATCH_SIZE = 50;
-        for (let i = 0; i < keysToRemove.length; i += BATCH_SIZE) {
-          const batch = keysToRemove.slice(i, Math.min(i + BATCH_SIZE, keysToRemove.length));
-          batch.forEach(key => {
-            try { localStorage.removeItem(key); } catch {}
-          });
-          await new Promise(res => setTimeout(res, 10)); // yield
-        }
-        
-        console.log(`✅ [RESET] ${keysToRemove.length} claves eliminadas de localStorage`);
-      } catch (e) {
-        console.error('❌ [RESET] Error limpiando localStorage:', e);
-      }
-
-      // 3) Limpiar sessionStorage
-      await advance(t('configResetPhaseAdditional', 'Limpiando datos de sesión…'));
-      console.log('🗑️ [RESET] Limpiando sessionStorage...');
-      
-      try {
-        const sessionKeysToRemove: string[] = [];
-        for (let i = 0; i < sessionStorage.length; i++) {
-          const key = sessionStorage.key(i);
-          if (key && (
-            key.startsWith('smart-student-') || 
-            key.startsWith('admin-') ||
-            key.includes('test-grades') ||
-            key.includes('attendance')
-          )) {
-            sessionKeysToRemove.push(key);
-          }
-        }
-        
-        sessionKeysToRemove.forEach(key => {
-          try { sessionStorage.removeItem(key); } catch {}
-        });
-        
-        console.log(`✅ [RESET] ${sessionKeysToRemove.length} claves eliminadas de sessionStorage`);
-      } catch (e) {
-        console.error('❌ [RESET] Error limpiando sessionStorage:', e);
-      }
-
-      // 4) Limpiar artefactos chunked específicos
-      await advance(t('configResetPhaseLegacy', 'Limpiando fragmentos de datos…'));
-      console.log('🗑️ [RESET] Limpiando artefactos chunked...');
-      
-      try {
-        // Eliminar metadatos y partes de almacenamiento chunked
-        const patterns = ['__parts', '__where', '__meta', '__part_', '__shard_'];
-        const chunkedKeys: string[] = [];
-        
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i);
-          if (key && patterns.some(p => key.includes(p))) {
-            chunkedKeys.push(key);
-          }
-        }
-        
-        chunkedKeys.forEach(key => {
-          try { localStorage.removeItem(key); } catch {}
-        });
-        
-        console.log(`✅ [RESET] ${chunkedKeys.length} artefactos chunked eliminados`);
-      } catch (e) {
-        console.error('❌ [RESET] Error limpiando artefactos:', e);
-      }
-
-      // 5) Restaurar configuración base
-      await advance(translate('configResetPhaseRestore') || 'Restaurando configuración base…');
-      console.log('🗑️ [RESET] Restaurando configuración base...');
-      
-      try {
-        // Establecer configuración mínima para el próximo inicio
-        const baseConfig = {
-          allowMultipleTeachersPerSubject: false,
-          maxStudentsPerSection: 45,
-          autoGenerateUsernames: true,
-          defaultPasswordLength: 8
-        };
-        localStorage.setItem('smart-student-config', JSON.stringify(baseConfig));
-        
-        // Establecer año por defecto
-        const currentYear = new Date().getFullYear();
-        localStorage.setItem('admin-selected-year', String(currentYear));
-        
-        console.log(`✅ [RESET] Configuración base restaurada para año ${currentYear}`);
-      } catch (e) {
-        console.warn('⚠️ [RESET] No se pudo restaurar configuración base:', e);
-      }
-
-      // 6) Finalizar y recargar
-      await advance(t('configResetPhaseReload', 'Finalizando reinicio…'));
-      console.log('✅ [RESET] Eliminación completa finalizada');
-      
-      toast({
-        title: t('systemReset', 'Reinicio Completo'),
-        description: t('configDataDeletedDescription', 'Todos los datos han sido eliminados. La página se recargará.'),
-        variant: 'default'
-      });
-
-      // Dar tiempo a que el usuario vea el mensaje final
-      await new Promise(res => setTimeout(res, 1500));
-      
-      console.log('🔄 [RESET] Recargando página...');
-      
-      // Recargar la página
-      window.location.reload();
-      
-    } catch (error) {
-      console.error('❌ [RESET] Error crítico durante el reinicio:', error);
-      toast({
-        title: translate('error') || 'Error',
-        description: translate('configResetSystemError') || 'No se pudo completar el reinicio del sistema',
-        variant: 'destructive'
-      });
-      try { setShowResetProgressModal(false); } catch {}
-    }
+    // ... función comentada completa ...
   };
   
-  // ✅ Exponer resetAllData en window para que el panel de usuarios pueda invocarlo
   useEffect(() => {
     (window as any).__resetAllDataHandler = resetAllData;
     return () => {
@@ -6920,11 +6730,11 @@ export default function Configuration() {
     };
   }, []);
   
-  // ✅ Handler para el botón Reiniciar Sistema
   const handleResetFromPanel = () => {
     setShowResetConfirm(false);
     resetAllData();
   };
+  */
 
   const regeneratePasswords = async () => {
     setIsLoading(true);
@@ -7850,143 +7660,9 @@ export default function Configuration() {
                 </Button>
               </div>
             </div>
-
-            {/* Reset System (a la derecha) */}
-            <div className="p-4 border border-red-200 rounded-lg">
-              <h4 className="font-medium mb-2 flex items-center text-red-600">
-                <AlertTriangle className="w-4 h-4 mr-2" />
-                {translate('configResetSystemTitle') || 'Reset System'}
-              </h4>
-              <p className="text-sm text-muted-foreground mb-4 text-justify">
-                {translate('configResetSystemDescDetailed') || translate('configResetSystemDesc') || 'Delete all system data (irreversible)'}
-              </p>
-
-              <Dialog open={showResetDialog} onOpenChange={setShowResetDialog}>
-                <div className="flex justify-center mt-4 md:mt-6 lg:mt-8">
-                  <DialogTrigger asChild>
-                    <Button variant="destructive" className="w-full md:w-5/6 lg:w-5/6 max-w-xl h-16 text-lg font-semibold shadow-lg">
-                      <Trash2 className="w-5 h-5 mr-2" />
-                      {translate('configResetButton') || 'Reset'}
-                    </Button>
-                  </DialogTrigger>
-                </div>
-                <DialogContent
-                  // Bloquear interacción externa y asegurar foco dentro del modal
-                  onInteractOutside={(e) => { try { e.preventDefault(); } catch {} }}
-                  onPointerDownOutside={(e) => { try { e.preventDefault(); } catch {} }}
-                  onEscapeKeyDown={(e) => { try { e.preventDefault(); } catch {} }}
-                  onOpenAutoFocus={(e) => {
-                    try {
-                      const el = document.getElementById('reset-confirm-accept');
-                      if (el) { e.preventDefault(); (el as HTMLElement).focus(); }
-                    } catch {}
-                  }}
-                  aria-modal="true"
-                >
-                  <DialogHeader>
-                    <DialogTitle className="flex items-center">
-                      <AlertTriangle className="w-5 h-5 mr-2" />
-                      {translate('configConfirmResetTitle') || 'Confirm System Reset'}
-                    </DialogTitle>
-                  </DialogHeader>
-                  <div>
-                    <ul className="text-sm mt-2 space-y-1 list-disc list-inside">
-                      <li>{translate('configResetWarningItem1') || 'All users (students and teachers)'}</li>
-                      <li>{translate('configResetWarningItem2') || 'All academic structure (courses, sections, subjects)'}</li>
-                      <li>{translate('configResetWarningItem3') || 'All assignments'}</li>
-                      <li>{t('configResetWarningGrades','Calificaciones (todas las notas)')}</li>
-                      <li>{t('configResetWarningAttendance','Asistencia completa')}</li>
-                    </ul>
-                    <p className="text-sm mt-2 font-medium">
-                      {translate('configResetCannotUndo') || 'Esta acción no se puede deshacer.'}
-                    </p>
-                  </div>
-
-                  <div className="flex gap-2">
-                    <Button
-                      id="reset-confirm-accept"
-                      variant="destructive"
-                      onClick={resetAllData}
-                      className="flex-1"
-                    >
-                      <Trash2 className="w-4 h-4 mr-2" />
-                      {translate('configConfirmResetButton') || 'Sí, reiniciar sistema'}
-                    </Button>
-                    <Button
-                      id="reset-confirm-cancel"
-                      variant="outline"
-                      onClick={() => setShowResetDialog(false)}
-                      className="flex-1 border-border text-foreground hover:bg-muted/40 dark:hover:bg-muted/30 hover:text-foreground focus-visible:ring-0 focus-visible:outline-none"
-                    >
-                      {translate('configCancelButton') || 'Cancelar'}
-                    </Button>
-                  </div>
-                </DialogContent>
-              </Dialog>
-            </div>
           </div>
         </CardContent>
       </Card>
-
-      {/* Modal: Progreso de Reinicio del Sistema */}
-      <Dialog
-        open={showResetProgressModal}
-        onOpenChange={(o)=>{
-          // Evitar que se cierre mientras esté en progreso
-          if (!o) {
-            if (resetSystemProgress.current >= resetSystemProgress.total) {
-              setShowResetProgressModal(false);
-            } else {
-              // Forzar a permanecer abierto
-              setShowResetProgressModal(true);
-            }
-          } else {
-            setShowResetProgressModal(true);
-          }
-        }}
-      >
-        <DialogContent
-          className="sm:max-w-md"
-          // Bloquear cierre por click fuera o Escape
-          onInteractOutside={(e: any) => { try { if (resetSystemProgress.current < resetSystemProgress.total) e.preventDefault(); } catch {} }}
-          onPointerDownOutside={(e: any) => { try { if (resetSystemProgress.current < resetSystemProgress.total) e.preventDefault(); } catch {} }}
-          onEscapeKeyDown={(e: any) => { try { if (resetSystemProgress.current < resetSystemProgress.total) e.preventDefault(); } catch {} }}
-          onOpenAutoFocus={(e: any) => {
-            // Asegurar foco dentro del modal
-            try {
-              const el = document.getElementById('reset-progress-close');
-              if (el) { e.preventDefault(); (el as HTMLElement).focus(); }
-            } catch {}
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle className="flex items-center">
-              <Trash2 className="w-5 h-5 mr-2 text-red-600" />
-              {t('configResetInProgressTitle', 'Eliminando datos del sistema…')}
-            </DialogTitle>
-          </DialogHeader>
-          <div className="space-y-3">
-            <div className="text-sm text-muted-foreground flex justify-between">
-              <span>{t('configResetPhaseLabel', 'Fase:')}</span>
-              <span className="font-medium">{resetSystemProgress.phase}</span>
-            </div>
-            <div>
-              <div className="flex justify-between text-xs mb-1">
-                <span>{resetSystemProgress.current}/{resetSystemProgress.total}</span>
-              </div>
-              <Progress value={resetSystemProgress.total ? (resetSystemProgress.current / resetSystemProgress.total) * 100 : 0} />
-            </div>
-            <div className="text-xs text-muted-foreground">
-              {t('configResetDoNotClose', 'No cierres esta ventana. La página se recargará automáticamente al finalizar.')}
-            </div>
-            <div className="flex justify-end">
-              <Button id="reset-progress-close" size="sm" variant="outline" onClick={()=>setShowResetProgressModal(false)} disabled={resetSystemProgress.current < resetSystemProgress.total}>
-                {t('close', 'Cerrar')}
-              </Button>
-            </div>
-          </div>
-        </DialogContent>
-      </Dialog>
 
       {/* Security Tools */}
       <Card>
@@ -8727,9 +8403,6 @@ export default function Configuration() {
         availableSubjects={availableSubjects}
   refreshUsers={refreshUsers}
   selectedYear={selectedYear}
-        showResetConfirm={showResetConfirm}
-        setShowResetConfirm={setShowResetConfirm}
-        handleResetFromPanel={handleResetFromPanel}
       />
     </div>
   );
@@ -8749,10 +8422,7 @@ function UserManagementSection({
   availableSections,
   availableSubjects,
   refreshUsers,
-  selectedYear,
-  showResetConfirm,
-  setShowResetConfirm,
-  handleResetFromPanel
+  selectedYear
 }: {
   showCreateUserDialog: boolean;
   setShowCreateUserDialog: (value: boolean) => void;
@@ -8767,9 +8437,6 @@ function UserManagementSection({
   availableSubjects: any[];
   refreshUsers: number;
   selectedYear: number;
-  showResetConfirm: boolean;
-  setShowResetConfirm: (value: boolean) => void;
-  handleResetFromPanel: () => void;
 }) {
   const { toast } = useToast();
   const { translate } = useLanguage();
@@ -9217,84 +8884,7 @@ function UserManagementSection({
       </CardContent>
     </Card>
 
-    {/* Reiniciar Sistema */}
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center">
-          <Trash2 className="w-5 h-5 mr-2 text-red-600" />
-          {translate('configResetSystemTitle') || 'Reiniciar Sistema'}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            {translate('configResetSystemDesc') || 'Elimina todos los datos del sistema (irreversible)'}
-          </p>
-          <p className="text-xs text-muted-foreground">
-            {translate('configResetSystemDescDetailed') || 'Esto eliminará permanentemente a todos los usuarios (estudiantes, profesores y administradores), toda la estructura académica (cursos, secciones y materias), todas las asignaciones, la configuración y los registros asociados a tareas/evaluaciones. Esta acción no se puede deshacer.'}
-          </p>
-          <div className="rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950/40 p-3">
-            <div className="text-sm font-semibold text-red-700 dark:text-red-300 mb-1">
-              {translate('configResetWarningTitle') || '¡Advertencia!'}
-            </div>
-            <div className="text-xs text-red-700/90 dark:text-red-300/90">
-              <div>{translate('configResetWarningText') || 'Esta acción eliminará permanentemente:'}</div>
-              <ul className="list-disc pl-5 mt-1 space-y-1">
-                <li>{translate('configResetWarningItem1') || 'Todos los usuarios (estudiantes y profesores)'}</li>
-                <li>{translate('configResetWarningItem2') || 'Toda la estructura académica (cursos, secciones, asignaturas)'}</li>
-                <li>{translate('configResetWarningGrades') || 'Calificaciones (todas las notas)'}</li>
-                <li>{translate('configResetWarningAttendance') || 'Asistencia completa'}</li>
-                <li>{translate('configResetWarningItem3') || 'Todas las asignaciones'}</li>
-                <li>{translate('configResetWarningItem4') || 'Toda la configuración personalizada'}</li>
-                <li>{translate('configResetWarningItem5') || 'Datos de tareas y evaluaciones existentes'}</li>
-              </ul>
-              <div className="mt-2">{translate('configResetCannotUndo') || 'Esta acción no se puede deshacer.'}</div>
-            </div>
-          </div>
-          <div className="flex justify-end">
-            <Button
-              onClick={() => setShowResetConfirm(true)}
-              className="bg-red-600 hover:bg-red-700 text-white"
-            >
-              <Trash2 className="w-4 h-4 mr-2" /> {translate('configResetButton') || 'Reiniciar'}
-            </Button>
-          </div>
-        </div>
-      </CardContent>
-    </Card>
-
-    {/* Confirmación Reinicio (local para este panel) */}
-    <AlertDialog open={showResetConfirm} onOpenChange={setShowResetConfirm}>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>{translate('configConfirmResetTitle') || 'Confirmar Reinicio del Sistema'}</AlertDialogTitle>
-          <AlertDialogDescription>
-            <div className="text-sm">
-              <div>{translate('configResetWarningText') || 'Esta acción eliminará permanentemente:'}</div>
-              <ul className="list-disc pl-5 mt-1 space-y-1">
-                <li>{translate('configResetWarningItem1') || 'Todos los usuarios (estudiantes y profesores)'}</li>
-                <li>{translate('configResetWarningItem2') || 'Toda la estructura académica (cursos, secciones, asignaturas)'}</li>
-                <li>{translate('configResetWarningGrades') || 'Calificaciones (todas las notas)'}</li>
-                <li>{translate('configResetWarningAttendance') || 'Asistencia completa'}</li>
-                <li>{translate('configResetWarningItem3') || 'Todas las asignaciones'}</li>
-                <li>{translate('configResetWarningItem4') || 'Toda la configuración personalizada'}</li>
-                <li>{translate('configResetWarningItem5') || 'Datos de tareas y evaluaciones existentes'}</li>
-              </ul>
-              <div className="mt-2 font-medium text-red-700 dark:text-red-300">{translate('configResetCannotUndo') || 'Esta acción no se puede deshacer.'}</div>
-            </div>
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>{translate('configCancelButton') || 'Cancelar'}</AlertDialogCancel>
-          <AlertDialogAction
-            className="bg-red-600 hover:bg-red-700 text-white"
-            onClick={handleResetFromPanel}
-          >
-            {translate('configConfirmResetButton') || 'Sí, reiniciar sistema'}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    {/* ✅ ELIMINADO: Card y Dialog de "Reiniciar Sistema" - Sección removida por seguridad */}
 
     </div>
   );

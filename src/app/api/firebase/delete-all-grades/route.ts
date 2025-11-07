@@ -119,10 +119,14 @@ export async function POST(req: NextRequest) {
       // Intentar usar collectionGroup (más rápido pero puede requerir índice)
       try {
         deleted += await delSome(db.collectionGroup('grades'));
+        // También eliminar actividades
+        const activitiesDeleted = await delSome(db.collectionGroup('activities'));
+        console.log(`🗑️ Actividades eliminadas: ${activitiesDeleted}`);
+        
         if (deleted > 0) {
           phase = 'group';
           more = true; // Probablemente quedan más registros
-          return json({ ok: true, deleted, phase, more, nextCursor: null });
+          return json({ ok: true, deleted, activitiesDeleted, phase, more, nextCursor: null });
         }
       } catch (err) {
         console.log('⚠️ collectionGroup no disponible o sin índice, usando fallback por cursos');
@@ -136,24 +140,36 @@ export async function POST(req: NextRequest) {
       }
       
       const coursesSnap = await query.limit(10).get(); // Procesar 10 cursos por llamada
+      let activitiesDeleted = 0;
       for (const courseDoc of coursesSnap.docs) {
         const gradesCol = courseDoc.ref.collection('grades');
         deleted += await delSome(gradesCol);
+        
+        // También eliminar actividades de este curso
+        const activitiesCol = courseDoc.ref.collection('activities');
+        activitiesDeleted += await delSome(activitiesCol);
+        
         nextCursor = courseDoc.id;
       }
       
       more = !!(coursesSnap.size === 10);
-      return json({ ok: true, deleted, phase, more, nextCursor });
+      return json({ ok: true, deleted, activitiesDeleted, phase, more, nextCursor });
     }
 
     // Modo no paginado: eliminar TODOS los registros en una sola llamada
     // (Puede causar timeout si hay demasiados registros)
     console.log('🗑️ [delete-all-grades] Iniciando eliminación completa...');
     
+    let activitiesDeleted = 0;
+    
     try {
       // Intentar eliminar usando collectionGroup (más eficiente)
-      console.log('🗑️ Intentando collectionGroup...');
+      console.log('🗑️ Intentando collectionGroup para grades...');
       deleted += await deleteBatch(db.collectionGroup('grades'));
+      
+      console.log('🗑️ Intentando collectionGroup para activities...');
+      activitiesDeleted += await deleteBatch(db.collectionGroup('activities'));
+      
       phase = 'group';
     } catch (err: any) {
       console.log('⚠️ collectionGroup falló, usando fallback por cursos:', err.message);
@@ -162,16 +178,23 @@ export async function POST(req: NextRequest) {
       console.log(`🗑️ Procesando ${coursesSnap.size} cursos...`);
       
       for (const courseDoc of coursesSnap.docs) {
+        // Eliminar calificaciones
         const gradesCol = courseDoc.ref.collection('grades');
-        const count = await deleteBatch(gradesCol);
-        deleted += count;
-        console.log(`🗑️ Curso ${courseDoc.id}: ${count} registros eliminados`);
+        const gradesCount = await deleteBatch(gradesCol);
+        deleted += gradesCount;
+        
+        // Eliminar actividades
+        const activitiesCol = courseDoc.ref.collection('activities');
+        const activitiesCount = await deleteBatch(activitiesCol);
+        activitiesDeleted += activitiesCount;
+        
+        console.log(`🗑️ Curso ${courseDoc.id}: ${gradesCount} calificaciones y ${activitiesCount} actividades eliminadas`);
       }
       phase = 'courses';
     }
 
-    console.log(`✅ [delete-all-grades] Eliminación completada: ${deleted} registros eliminados`);
-    return json({ ok: true, deleted, phase, more: false, nextCursor: null });
+    console.log(`✅ [delete-all-grades] Eliminación completada: ${deleted} calificaciones y ${activitiesDeleted} actividades eliminadas`);
+    return json({ ok: true, deleted, activitiesDeleted, phase, more: false, nextCursor: null });
   } catch (error: any) {
     console.error('❌ [delete-all-grades] Error:', error);
     return json({ ok: false, error: error?.message || String(error) }, 500);

@@ -1401,7 +1401,7 @@
     "confirmDeleteActivitiesDesc": "Se eliminarán todas las calificaciones (tareas y evaluaciones) del año seleccionado. Esta acción no se puede deshacer.",
     "configUploadGradesExcel": "Subir Excel de calificaciones",
     "configBulkAttendanceTitle": "Carga Masiva: Asistencia",
-    "configBulkAttendanceDesc": "Registra asistencia por alumno, fecha y sección. Estados: presente, ausente, atraso.",
+    "configBulkAttendanceDesc": "🗄️ Administra registros de asistencia en la base de datos SQL. Incluye confirmación y progreso al borrar por año.",
     "configUploadAttendanceExcel": "Subir Excel de asistencia",
     "sqlMigrationTitle": "Migración SQL Completada",
     "sqlMigrationDesc": "Las calificaciones ahora se guardan en base de datos SQL para evitar límites de almacenamiento LocalStorage y mejorar el rendimiento.",
@@ -1706,5 +1706,43 @@
     "removeFiltersToSeeFailures": "Quita todos los filtros para ver estudiantes reprobados",
     "attendanceSummaryPercent": "% Asistencia"
     , "configResetWarningGrades": "Calificaciones (todas las notas)",
-    "configResetWarningAttendance": "Asistencia completa"
+    "configResetWarningAttendance": "Asistencia completa",
+    
+    "firebaseConfigCompleted": "Configuración Completada: Firebase + LocalStorage",
+    "firebaseCredentials": "Firebase Credentials",
+    "firebaseApiKeyConfigured": "API Key configurada",
+    "firebaseServiceAccountConfigured": "Service Account configurado",
+    "firebaseProject": "Proyecto",
+    "localStorageAsCache": "LocalStorage como Cache",
+    "localStorageInstantLoad": "Carga instantánea desde caché",
+    "localStorageBackgroundSync": "Sincronización en segundo plano",
+    "localStorageNoRepeatQueries": "Sin consultas repetidas",
+    "firebaseOptimizations": "Optimizaciones Aplicadas",
+    "firebaseAutoQueriesDisabled": "Consultas automáticas deshabilitadas",
+    "firebaseFiltersFixed": "Filtros corregidos (RUT)",
+    "firebaseWebpackStable": "Webpack estable en Codespaces",
+    "firebaseHowItWorks": "Cómo Funciona Firebase + LocalStorage",
+    "firebaseStep1": "Usuario abre página",
+    "firebaseStep2": "Carga desde LocalStorage",
+    "firebaseStep2Detail": "(Instantáneo)",
+    "firebaseStep3": "Muestra datos",
+    "firebaseStep3Detail": "(Sin esperas)",
+    "firebaseStep4": "Sincroniza Firebase",
+    "firebaseStep4Detail": "(En segundo plano)",
+    "firebaseProjectId": "Project ID",
+    "firebaseProjectNumber": "Project Number",
+    
+    "configBulkTasksEvaluationsTitleFirebase": "Carga masiva: Calificaciones (Firebase)",
+    "configBulkAttendanceTitleFirebase": "Carga masiva: Asistencia (Firebase)",
+    "uploadToFirebaseShort": "Subir a Firebase",
+    "uploadActivitiesToFirebase": "Subir Actividades a Firebase",
+    
+    "configBulkTasksEvaluationsDescFirebase": "🔥 Registra calificaciones directamente en Firebase (Firestore). Monitoreo en tiempo real y actualización automática de contadores.",
+    "firebaseModeTitle": "Modo Firebase activo",
+    "firebaseModeDesc": "Las calificaciones se guardan en Firestore y los contadores se consultan vía endpoints Admin con agregaciones count().",
+    "gradesCounterFirebase": "Calificaciones en Firebase",
+    "uploadToFirebase": "Subir Calificaciones a Firebase",
+    "deleteFirebase": "Borrar Firebase",
+    
+    "attendanceCounterFirebase": "Asistencia en Firebase"
 }

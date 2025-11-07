@@ -8,6 +8,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { getHeaderBgClass, getHeaderBorderClass, getTitleTextClass, getBodyTextClass } from '@/lib/ui-colors';
 import { Badge } from '@/components/ui/badge';
 import { isFirebaseEnabled, getCurrentProvider } from '@/lib/sql-config';
+import { getSubjectsForLevel } from '@/lib/subjects-colors';
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useGradesSQL } from '@/hooks/useGradesSQL';
 // Virtualización (carga condicional para no romper SSR si no está instalado)
@@ -4847,6 +4848,24 @@ export default function GradesPage() {
           }
           return (
           (() => {
+            // 🔎 Coincidencia flexible de asignaturas para datos heterogéneos (CSV/LS/SQL)
+            const subjectLooseMatch = (a?: string, b?: string) => {
+              const A = canonicalSubject(String(a || ''));
+              const B = canonicalSubject(String(b || ''));
+              if (!A && !B) return true;
+              if (!A || !B) return false;
+              if (A === B || nearEqual(A, B)) return true;
+              if (A.includes(B) || B.includes(A)) return true;
+              const split = (s: string) => s
+                .replace(/_/g, '')
+                .split(/(y|e|de|del|la|las|los|el)/g)
+                .map(t => t.trim())
+                .filter(t => t && !['y','e','de','del','la','las','los','el'].includes(t) && t.length >= 4);
+              const ta = split(A);
+              const tb = split(B);
+              const inter = ta.filter(t => tb.includes(t));
+              return inter.length > 0;
+            };
             let subjectsToRender: string[] = [];
             if (subjectFilter !== 'all') {
               subjectsToRender = [subjectFilter];
@@ -4854,12 +4873,38 @@ export default function GradesPage() {
               subjectsToRender = [cascadeSubject];
             } else {
               const nameSet = new Set<string>();
+              
+              // 🎯 OBTENER EL CURSO DE LA SECCIÓN SELECCIONADA
+              const selectedSectionObj = cascadeSectionId 
+                ? sections.find(s => String(s.id) === String(cascadeSectionId))
+                : null;
+              
+              const selectedCourseId = selectedSectionObj 
+                ? String(selectedSectionObj.courseId) 
+                : null;
+              
+              console.log(`🎓 [Asignaturas] Curso seleccionado: ${selectedCourseId}`);
+              console.log(`🔍 [Asignaturas] Secciones visibles:`, Array.from(visibleSectionIds));
+              
               if (user?.role === 'teacher') {
                 // Profesor: incluir todas las asignaturas disponibles del curso (secciones visibles)
                 teacherAssignments.forEach(a => {
                   const isMine = (String(a.teacherId) === String((user as any)?.id)) || (String(a.teacherUsername) === String(user?.username));
                   if (!isMine) return;
-                  if (!a || !a.sectionId || !visibleSectionIds.has(String(a.sectionId))) return;
+                  if (!a || !a.sectionId) return;
+                  
+                  // ✅ IMPORTANTE: Verificar que la sección esté en las secciones visibles
+                  if (!visibleSectionIds.has(String(a.sectionId))) return;
+                  
+                  // 🔥 Verificar que la sección pertenezca al curso seleccionado
+                  if (selectedCourseId) {
+                    const assignmentSection = sections.find(s => String(s.id) === String(a.sectionId));
+                    if (!assignmentSection || String(assignmentSection.courseId) !== selectedCourseId) {
+                      console.log(`⏭️ Omitiendo asignatura de otra sección/curso: ${a.subjectName || a.subjects}`);
+                      return; // Skip asignaturas de otros cursos
+                    }
+                  }
+                  
                   const names: string[] = Array.isArray(a.subjects) ? a.subjects : (a.subjectName ? [a.subjectName] : []);
                   names.forEach(n => { if (n) nameSet.add(String(n)); });
                 });
@@ -4867,7 +4912,19 @@ export default function GradesPage() {
               } else if (user?.role === 'student') {
                 // Estudiante: todas las asignaturas asignadas en su sección (cualquier profesor)
                 teacherAssignments.forEach(a => {
-                  if (!a || !a.sectionId || !visibleSectionIds.has(String(a.sectionId))) return;
+                  if (!a || !a.sectionId) return;
+                  
+                  // ✅ IMPORTANTE: Verificar que la sección esté en las secciones visibles
+                  if (!visibleSectionIds.has(String(a.sectionId))) return;
+                  
+                  // 🔥 Filtrar por curso del estudiante
+                  if (selectedCourseId) {
+                    const assignmentSection = sections.find(s => String(s.id) === String(a.sectionId));
+                    if (!assignmentSection || String(assignmentSection.courseId) !== selectedCourseId) {
+                      return;
+                    }
+                  }
+                  
                   const names: string[] = Array.isArray(a.subjects) ? a.subjects : (a.subjectName ? [a.subjectName] : []);
                   names.forEach(n => { if (n) nameSet.add(String(n)); });
                 });
@@ -4875,8 +4932,21 @@ export default function GradesPage() {
                   subjects.forEach(su => { if (su?.name) nameSet.add(String(su.name)); });
                 }
               } else {
+                // Admin: todas las asignaturas del curso seleccionado
                 teacherAssignments.forEach(a => {
-                  if (!a || !a.sectionId || !visibleSectionIds.has(String(a.sectionId))) return;
+                  if (!a || !a.sectionId) return;
+                  
+                  // ✅ IMPORTANTE: Verificar que la sección esté en las secciones visibles
+                  if (!visibleSectionIds.has(String(a.sectionId))) return;
+                  
+                  // 🔥 Filtrar por curso seleccionado
+                  if (selectedCourseId) {
+                    const assignmentSection = sections.find(s => String(s.id) === String(a.sectionId));
+                    if (!assignmentSection || String(assignmentSection.courseId) !== selectedCourseId) {
+                      return;
+                    }
+                  }
+                  
                   const names: string[] = Array.isArray(a.subjects) ? a.subjects : (a.subjectName ? [a.subjectName] : []);
                   names.forEach(n => { if (n) nameSet.add(String(n)); });
                 });
@@ -4884,7 +4954,68 @@ export default function GradesPage() {
                   subjects.forEach(su => { if (su?.name) nameSet.add(String(su.name)); });
                 }
               }
-              subjectsToRender = Array.from(nameSet).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+              
+              // 🔁 FALLBACK: Si hay un estudiante seleccionado, incluir asignaturas detectadas
+              // directamente desde sus calificaciones, para el caso en que no existan
+              // teacher-assignments para esa asignatura en la sección.
+              try {
+                if (studentFilter !== 'all') {
+                  const selectedStudent = studentsInView.find(s => String(s.id) === String(studentFilter));
+                  if (selectedStudent) {
+                    const stuRut = String((selectedStudent as any).rut || '').trim();
+                    const stuUsername = String((selectedStudent as any).username || '');
+                    const stuId = String((selectedStudent as any).id || '');
+                    const gradesForStudent = filteredGrades.filter(g => {
+                      const sid = String(g.studentId || '');
+                      return sid === stuId || sid === stuUsername || (stuRut && sid === stuRut);
+                    });
+                    if (gradesForStudent.length) {
+                      gradesForStudent.forEach(g => {
+                        const found = subjects.find(su => String(su.id) === String(g.subjectId));
+                        const name = found?.name || (g.subjectId ? String(g.subjectId).replace(/_/g, ' ') : (g as any).subject ? String((g as any).subject) : '');
+                        if (name) nameSet.add(String(name));
+                      });
+                    }
+                  }
+                }
+              } catch {}
+
+              // 🔥 FILTRO CRÍTICO: Solo asignaturas válidas para el nivel del curso
+              if (cascadeSectionId && selectedCourseId) {
+                const course = courses.find(c => String(c.id) === selectedCourseId);
+                if (course) {
+                  const courseLevel = getCourseLevel(course.name) || 'basica';
+                  const validLevelSubjects = getSubjectsForLevel(courseLevel);
+                  const validNames = new Set(validLevelSubjects.map(s => normSubj(s.name)));
+                  
+                  console.log(`🔍 [Asignaturas] Nivel del curso: ${courseLevel}`);
+                  console.log(`🔍 [Asignaturas] Válidas para nivel:`, Array.from(validNames));
+                  
+                  const filteredNames = new Set<string>();
+                  nameSet.forEach(name => {
+                    const normalized = normSubj(name);
+                    if (validNames.has(normalized)) {
+                      filteredNames.add(name);
+                    } else {
+                      console.log(`   ❌ Omitiendo "${name}" (no corresponde al nivel ${courseLevel})`);
+                    }
+                  });
+                  
+                  nameSet.clear();
+                  filteredNames.forEach(name => nameSet.add(name));
+                }
+              }
+              
+              // 🧹 De-duplicar por forma canónica para evitar tarjetas repetidas (p.ej.,
+              // "Ciencias Naturales" vs "ciencias naturales") y conservar la primera etiqueta vista
+              const canonToLabel = new Map<string, string>();
+              nameSet.forEach(n => {
+                const c = canonicalSubject(String(n));
+                if (!canonToLabel.has(c)) canonToLabel.set(c, String(n));
+              });
+              subjectsToRender = Array.from(canonToLabel.values()).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+              
+              console.log(`✅ [Asignaturas] Total para renderizar: ${subjectsToRender.length}`, subjectsToRender);
             }
             if (subjectsToRender.length === 0) subjectsToRender = [''];
             return (
@@ -4958,12 +5089,37 @@ export default function GradesPage() {
                             };
                             // Filtro por asignatura (si corresponde) usando el canonizador robusto
                             // Esto maneja tildes, guiones bajos, plurales y pequeñas variaciones de nombre
-                            const listBySubject = listAll.filter(g => {
-                              if (subjectFilter !== 'all') return true; // ya filtra arriba cuando hay subjectFilter
-                              const gCanon = canonicalSubject(nameOf(g));
-                              const targetCanon = canonicalSubject(subjName);
-                              return gCanon === targetCanon || nearEqual(gCanon, targetCanon);
+                            // Construir lista por asignatura con capacidad de fallback si la normalización falla
+                            let listBySubject = listAll.filter(g => {
+                              if (subjectFilter !== 'all') return true; // con filtro explícito no segmentamos aquí
+                              const rawName = nameOf(g);
+                              const match = subjectLooseMatch(rawName, subjName);
+                              if (!match && (stu.displayName || stu.name)) {
+                                // Log específico para diagnóstico de casos como Sofía
+                                console.debug(`[DBG SubjectMatch] Estudiante=${stu.displayName || stu.name} subjTabla='${subjName}' raw='${rawName}' match=${match}`);
+                              }
+                              return match;
                             });
+                            if (subjectFilter === 'all' && listAll.length > 0 && listBySubject.length === 0) {
+                              // Fallback REFINADO: solo aplicar si el estudiante tiene notas de UNA sola asignatura
+                              // y además esa asignatura coincide con la tarjeta actual (coincidencia flexible)
+                              const uniqCanon = new Set(listAll.map(g => canonicalSubject(nameOf(g))));
+                              if (uniqCanon.size === 1) {
+                                const onlyCanon = Array.from(uniqCanon)[0];
+                                const sampleName = nameOf(listAll[0]);
+                                const matchesCard = subjectLooseMatch(sampleName, subjName) || canonicalSubject(subjName) === onlyCanon;
+                                if (matchesCard) {
+                                  console.warn(`⚠️ [SubjectFallback:single] '${subjName}' → usando todas las calificaciones (${listAll.length}) para ${stu.displayName || stu.name}`);
+                                  listBySubject = listAll.slice(0, 10);
+                                } else {
+                                  // No mostrar nada en tarjetas que no correspondan
+                                  console.debug(`[DBG SubjectFallback:skip] tarjeta='${subjName}' no coincide con única asignatura '${sampleName}'`);
+                                }
+                              } else {
+                                // Hay varias asignaturas distintas: no hacemos fallback para evitar contaminar tarjetas
+                                console.debug(`[DBG SubjectFallback:multiple] ${uniqCanon.size} asignaturas distintas → sin fallback`);
+                              }
+                            }
                             // Alinear con N1..N10 según orden de tareas/evaluaciones/pruebas por asignatura+sección
                             const normSubj = (s?: string) => canonicalSubject(String(s || 'General'));
                             const sectionIdForRow = String(assign?.sectionId || '');

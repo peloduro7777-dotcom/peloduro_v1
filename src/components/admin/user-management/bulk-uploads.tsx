@@ -1005,6 +1005,127 @@ export default function BulkUploads() {
 
   return (
     <div className="space-y-6">
+      {/* ✅ Panel de Estado: Configuración Completada Firebase + LocalStorage */}
+      {isFirebaseMode && (
+        <Card className="border-2 border-emerald-500 bg-gradient-to-r from-emerald-50 to-green-50 dark:from-emerald-950 dark:to-green-950">
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center text-emerald-700 dark:text-emerald-300">
+              <CheckCircle className="w-6 h-6 mr-2" />
+              ✅ {translate('firebaseConfigCompleted')}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {/* Firebase Credentials */}
+              <div className="bg-white dark:bg-slate-900 rounded-lg p-4 border border-emerald-200 dark:border-emerald-800">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 bg-emerald-100 dark:bg-emerald-900 rounded-lg">
+                    <CheckCircle className="w-5 h-5 text-emerald-600" />
+                  </div>
+                  <div className="flex-1">
+                    <h4 className="font-semibold text-sm text-emerald-800 dark:text-emerald-200 mb-1">
+                      🔥 {translate('firebaseCredentials')}
+                    </h4>
+                    <ul className="text-xs text-emerald-700 dark:text-emerald-300 space-y-1">
+                      <li>✓ {translate('firebaseApiKeyConfigured')}</li>
+                      <li>✓ {translate('firebaseServiceAccountConfigured')}</li>
+                      <li>✓ {translate('firebaseProject')}: <code className="bg-emerald-100 dark:bg-emerald-900 px-1 rounded">superjf1234-e9cbc</code></li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              {/* LocalStorage Cache */}
+              <div className="bg-white dark:bg-slate-900 rounded-lg p-4 border border-blue-200 dark:border-blue-800">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 bg-blue-100 dark:bg-blue-900 rounded-lg">
+                    <Database className="w-5 h-5 text-blue-600" />
+                  </div>
+                  <div className="flex-1">
+                    <h4 className="font-semibold text-sm text-blue-800 dark:text-blue-200 mb-1">
+                      💾 {translate('localStorageAsCache')}
+                    </h4>
+                    <ul className="text-xs text-blue-700 dark:text-blue-300 space-y-1">
+                      <li>✓ {translate('localStorageInstantLoad')}</li>
+                      <li>✓ {translate('localStorageBackgroundSync')}</li>
+                      <li>✓ {translate('localStorageNoRepeatQueries')}</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              {/* Optimizaciones */}
+              <div className="bg-white dark:bg-slate-900 rounded-lg p-4 border border-purple-200 dark:border-purple-800">
+                <div className="flex items-start gap-3">
+                  <div className="p-2 bg-purple-100 dark:bg-purple-900 rounded-lg">
+                    <RefreshCw className="w-5 h-5 text-purple-600" />
+                  </div>
+                  <div className="flex-1">
+                    <h4 className="font-semibold text-sm text-purple-800 dark:text-purple-200 mb-1">
+                      ⚡ {translate('firebaseOptimizations')}
+                    </h4>
+                    <ul className="text-xs text-purple-700 dark:text-purple-300 space-y-1">
+                      <li>✓ {translate('firebaseAutoQueriesDisabled')}</li>
+                      <li>✓ {translate('firebaseFiltersFixed')}</li>
+                      <li>✓ {translate('firebaseWebpackStable')}</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Diagrama de Flujo */}
+            <div className="mt-4 bg-white dark:bg-slate-900 rounded-lg p-4 border border-slate-200 dark:border-slate-800">
+              <h4 className="font-semibold text-sm text-slate-800 dark:text-slate-200 mb-3 flex items-center">
+                <span className="mr-2">🎯</span>
+                {translate('firebaseHowItWorks')}
+              </h4>
+              <div className="flex items-center justify-between text-xs">
+                <div className="flex-1 text-center">
+                  <div className="bg-blue-100 dark:bg-blue-900 rounded-lg p-3 mb-2">
+                    <div className="font-semibold text-blue-800 dark:text-blue-200">1. {translate('firebaseStep1')}</div>
+                  </div>
+                </div>
+                <div className="px-2 text-slate-400">→</div>
+                <div className="flex-1 text-center">
+                  <div className="bg-green-100 dark:bg-green-900 rounded-lg p-3 mb-2">
+                    <div className="font-semibold text-green-800 dark:text-green-200">2. {translate('firebaseStep2')}</div>
+                    <div className="text-green-600 dark:text-green-400 text-[10px]">{translate('firebaseStep2Detail')}</div>
+                  </div>
+                </div>
+                <div className="px-2 text-slate-400">→</div>
+                <div className="flex-1 text-center">
+                  <div className="bg-purple-100 dark:bg-purple-900 rounded-lg p-3 mb-2">
+                    <div className="font-semibold text-purple-800 dark:text-purple-200">3. {translate('firebaseStep3')}</div>
+                    <div className="text-purple-600 dark:text-purple-400 text-[10px]">{translate('firebaseStep3Detail')}</div>
+                  </div>
+                </div>
+                <div className="px-2 text-slate-400">→</div>
+                <div className="flex-1 text-center">
+                  <div className="bg-amber-100 dark:bg-amber-900 rounded-lg p-3 mb-2">
+                    <div className="font-semibold text-amber-800 dark:text-amber-200">4. {translate('firebaseStep4')}</div>
+                    <div className="text-amber-600 dark:text-amber-400 text-[10px]">{translate('firebaseStep4Detail')}</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Información del Proyecto */}
+            <div className="mt-3 text-xs text-muted-foreground flex items-center justify-center gap-4">
+              <span className="flex items-center gap-1">
+                <span className="font-mono bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">{translate('firebaseProjectId')}:</span>
+                <code className="font-mono">superjf1234-e9cbc</code>
+              </span>
+              <span>•</span>
+              <span className="flex items-center gap-1">
+                <span className="font-mono bg-slate-100 dark:bg-slate-800 px-2 py-1 rounded">{translate('firebaseProjectNumber')}:</span>
+                <code className="font-mono">742753294911</code>
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Selector de Año */}
       <div className="flex items-center justify-end gap-2 mb-2">
         <Calendar className="w-4 h-4 text-muted-foreground" />
@@ -1230,7 +1351,7 @@ export default function BulkUploads() {
                     variant="outline"
                     disabled={isSQLUploading}
                     className="h-11 border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800 dark:border-red-500 dark:text-red-300 dark:hover:bg-red-900/40 dark:hover:text-red-200"
-                    title={isFirebaseMode ? '⚠️ Borrar TODAS las calificaciones de Firebase (todos los años)' : t('deleteSQLGrades', 'Borrar SQL')}
+                    title={isFirebaseMode ? '⚠️ Borrar TODAS las calificaciones y actividades de Firebase (todos los años)' : t('deleteSQLGrades', 'Borrar SQL')}
                   >
                     <Trash2 className="w-4 h-4 mr-2" /> {isFirebaseMode ? t('deleteFirebase', 'Borrar Firebase') : t('deleteSQLGrades', 'Borrar SQL/IDB')}
                   </Button>
@@ -1454,20 +1575,25 @@ export default function BulkUploads() {
           <AlertDialogHeader>
             <AlertDialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
               <AlertTriangle className="w-6 h-6" />
-              Confirmar Eliminación de Calificaciones
+              {isFirebaseMode ? 'Confirmar Eliminación Total de Firebase' : 'Confirmar Eliminación de Calificaciones'}
             </AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-3 pt-3">
                 <div className="bg-red-50 dark:bg-red-950 border-2 border-red-300 dark:border-red-800 rounded-lg p-4">
                   <p className="text-sm font-semibold text-red-800 dark:text-red-200 mb-2">
                     {isFirebaseMode
-                      ? 'Esta acción eliminará TODAS las calificaciones almacenadas en Firebase:'
+                      ? 'Esta acción eliminará TODOS los datos de carga masiva almacenados en Firebase:'
                       : 'Esta acción eliminará TODAS las calificaciones almacenadas localmente (IndexedDB):'}
                   </p>
                   <ul className="text-sm text-red-700 dark:text-red-300 space-y-1 list-disc list-inside">
                     <li>
                       <strong>TODOS los años</strong> (no solo {selectedYear})
                     </li>
+                    {isFirebaseMode && (
+                      <li>
+                        <strong>Calificaciones y Actividades</strong> (todos los datos de carga masiva)
+                      </li>
+                    )}
                     <li>
                       Aproximadamente{' '}
                       <strong>{(firebaseTotalOverride ?? totalGrades ?? 0).toLocaleString()} registros</strong>
@@ -1500,7 +1626,7 @@ export default function BulkUploads() {
                     const result = await deleteAllSQLGrades();
                     if (result) {
                       await getFirebaseCounters(selectedYear);
-                      toast({ title: '✅ Eliminación Completada', description: 'Todos los registros de Firebase han sido eliminados exitosamente.', variant: 'default' });
+                      toast({ title: '✅ Eliminación Completada', description: 'Todos los registros de Firebase (calificaciones y actividades) han sido eliminados exitosamente.', variant: 'default' });
                     } else {
                       toast({ title: '⚠️ Eliminación Incompleta', description: 'No se pudieron eliminar todos los registros. Revisa los logs.', variant: 'destructive' });
                     }
