@@ -3796,25 +3796,7 @@ export default function GradesPage() {
         const asg = studentAssignments.find(a => String(a.studentId) === sid || String(a.studentUsername) === sid);
         if (asg?.sectionId) return String(asg.sectionId);
       }
-      if (task.course) {
-        const sec = sections.find(s => String(s.id) === String(task.course));
-        if (sec) return String(sec.id);
-        const norm = (v: string) => v
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .toLowerCase()
-          .replace(/\bseccion\b/gi, '')
-          .replace(/\bsección\b/gi, '')
-          .replace(/\s+/g, ' ')
-          .trim();
-        const target = norm(String(task.course));
-        for (const s of sections) {
-          const c = courses.find(c => String(c.id) === String(s.courseId));
-          const label = `${c?.name || ''} ${s.name}`.trim();
-          const labelNorm = norm(label);
-          if (label && labelNorm === target) return String(s.id);
-        }
-      }
+      // Eliminar heurísticas basadas en task.course textual: provocaban asignaciones de sección cruzadas.
       if (task.courseId && task.title) {
         const courseObj = courses.find(c => String(c.id) === String(task.courseId));
         if (courseObj) {
@@ -3904,25 +3886,25 @@ export default function GradesPage() {
           }
         } catch {/* ignore */}
       }
-      if (comboSectionId !== 'all' && sid && sid !== comboSectionId) return false;
-      if (cascadeSectionId && sid && sid !== cascadeSectionId) return false;
-      if (cascadeCourseId && courseId && courseId !== cascadeCourseId) return false;
-      if (selectedSectionId && !sid) {
-        if (courseId) {
-          const secObj = sections.find(s => String(s.id) === selectedSectionId);
-          if (secObj && String(secObj.courseId) !== String(courseId)) return false;
-        } else {
-          return false;
-        }
-      }
-      if (selectedCourseId && !courseId) {
+      // FILTRO CURSO → SECCIÓN para tarjetas pendientes (alineado con tablas):
+      if (cascadeCourseId && courseId && courseId !== cascadeCourseId) return false; // curso explícito distinto → fuera
+      if (cascadeSectionId) {
+        // Si hay sección seleccionada:
         if (sid) {
-          const secObj = sections.find(s => String(s.id) === sid);
-          if (secObj && String(secObj.courseId) !== selectedCourseId) return false;
+          if (sid !== String(cascadeSectionId)) return false; // sección distinta
         } else {
-          return false;
+          // Sin sección: aceptar sólo si la tarea pertenece al curso seleccionado o no tiene courseId (legacy genérica)
+          if (courseId && courseId !== String(cascadeCourseId)) return false;
+        }
+      } else if (comboSectionId !== 'all') {
+        // Caso selección directa de comboSectionId (sin cascada): misma lógica
+        if (sid && sid !== comboSectionId) return false;
+        if (!sid) {
+          const secObj = sections.find(s => String(s.id) === comboSectionId);
+          if (secObj && courseId && String(secObj.courseId) !== courseId) return false;
         }
       }
+      // Reglas redundantes sustituidas por bloque curso→sección anterior.
       if (levelFilter !== 'all' && sid) {
         const secObj = sections.find(s => String(s.id) === sid);
         const courseObj = secObj ? courses.find(c => String(c.id) === String(secObj.courseId)) : null;
@@ -5248,29 +5230,131 @@ export default function GradesPage() {
                           // Nivel del curso seleccionado para filtro adicional
                           const selectedCourse = cascadeSectionId ? courses.find(c => String(c.id) === String(sections.find(s => String(s.id) === String(cascadeSectionId))?.courseId)) : null;
                           const selectedLevel = selectedCourse ? getCourseLevel(selectedCourse.name) : null;
+                          const selectedCourseId = selectedCourse ? String(selectedCourse.id) : null;
+                          // Nombre normalizado del curso seleccionado (para comparar con courseId legacy)
+                          const selectedCourseNameNormalized = selectedCourse ? toId(selectedCourse.name) : null;
+                          
+                          // Helper para normalizar nombres a formato ID (igual que en el API)
+                          function toId(...parts: string[]): string {
+                            return parts
+                              .map(p => String(p || '').toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_\-]/g, ''))
+                              .filter(Boolean)
+                              .join('-');
+                          }
                           // Filtrar actividades
                           let activitiesForSubject: any[] = [];
                           if (Array.isArray(activitiesSQL) && activitiesSQL.length) {
                             const debugSem = (() => { try { return localStorage.getItem('debug-semester') === '1'; } catch { return false; } })();
+                            const debugActivities = subjName && subjName.toLowerCase().includes('lenguaje');
+                            if (debugActivities) {
+                              console.log(`🎯 [DEBUG Actividades] Total activitiesSQL: ${activitiesSQL.length}`);
+                              console.log(`🎯 [DEBUG Actividades] subjName: "${subjName}", subjCanon: "${subjCanon}"`);
+                              console.log(`🎯 [DEBUG Actividades] selectedCourseId: ${selectedCourseId}, cascadeSectionId: ${cascadeSectionId}`);
+                              console.log(`🎯 [DEBUG Actividades] Muestra activitiesSQL:`, activitiesSQL.slice(0, 5).map((a: any) => ({
+                                id: a.id,
+                                subjectName: a.subjectName,
+                                courseId: a.courseId,
+                                sectionId: a.sectionId,
+                                title: a.title
+                              })));
+                            }
                             activitiesForSubject = activitiesSQL.filter((act: any) => {
                               try {
                                 // Año ya filtrado al cargar activitiesSQL; se asume coincide selectedYear
                                 // Filtrar por asignatura (tolerante)
                                 const actSubCanon = normSubj(act.subjectName || act.subjectId || 'General');
-                                if (actSubCanon !== subjCanon) return false;
-                                // Filtrar por sección si hay contexto (acepta UUID o letra)
+                                // Aceptar coincidencia exacta o cercana (tolerar mojibake / pérdida de 1-2 caracteres)
+                                const subjMatch = actSubCanon === subjCanon || nearEqual(actSubCanon, subjCanon, 2);
+                                if (debugActivities && !subjMatch) {
+                                  console.log(`❌ [DEBUG Filtro] Rechazado por asignatura: actSubCanon="${actSubCanon}" vs subjCanon="${subjCanon}"`, act.id);
+                                }
+                                if (!subjMatch) return false;
+                                // =====================================================
+                                // 📌 FILTRO CURSO → SECCIÓN (nuevo flujo estricto solicitado)
+                                // Reglas:
+                                // 1. Si existe curso seleccionado (derivado de cascadeSectionId) y la actividad tiene courseId, DEBE coincidir.
+                                // 2. Si la actividad NO trae courseId pero su sectionId (UUID o letra) coincide con la sección seleccionada, aceptarla.
+                                // 3. Si la actividad trae sectionId:
+                                //    • UUID: debe ser exactamente la sección seleccionada.
+                                //    • Letra (1-2 chars): debe coincidir con la letra real de la sección seleccionada.
+                                // 4. Si la actividad NO trae sectionId (asignada a nivel de curso): aceptarla SOLO si su courseId (cuando existe) coincide con el curso seleccionado.
+                                // 5. Nunca permitir que actividades de otro curso “entren” sólo porque la letra coincide.
                                 if (cascadeSectionId) {
-                                  if (act.sectionId) {
-                                    const rawSec = String(act.sectionId);
-                                    if (rawSec.length <= 2) { // letra
-                                      if (!sectionLetter || rawSec.toLowerCase() !== sectionLetter) return false;
-                                    } else {
-                                      if (String(rawSec) !== String(cascadeSectionId)) return false;
+                                  const actCourseId = act.courseId ? String(act.courseId) : null;
+                                  const actSectionId = act.sectionId != null ? String(act.sectionId) : null;
+
+                                  // 🔧 MEJORA: Detectar si courseId es UUID vs string normalizado (ej: "1ro_bsico")
+                                  const isUUID = (id: string | null) => id && /[0-9a-f]{8}-[0-9a-f]{4}/.test(id.toLowerCase());
+                                  const actCourseIdIsValid = isUUID(actCourseId);
+
+                                  // Regla 1: courseId explícito Y ES UUID válido Y distinto → fuera
+                                  if (selectedCourseId && actCourseId && actCourseIdIsValid && actCourseId !== selectedCourseId) {
+                                    if (debugActivities) {
+                                      console.log(`❌ [DEBUG Filtro Curso] Rechazado por courseId UUID: act.courseId="${actCourseId}" != selectedCourseId="${selectedCourseId}"`, act.id, act.title);
                                     }
-                                  } else {
-                                    // Si la actividad no declara sección, descartarla (evita ruido global)
                                     return false;
                                   }
+
+                                  // Regla 1b: Si courseId es legacy (normalizado), comparar con nombre del curso seleccionado
+                                  if (actCourseId && !actCourseIdIsValid && selectedCourseNameNormalized) {
+                                    if (actCourseId !== selectedCourseNameNormalized) {
+                                      if (debugActivities) {
+                                        console.log(`❌ [DEBUG Filtro Curso Legacy] Rechazado: act.courseId="${actCourseId}" != selectedCourseNameNormalized="${selectedCourseNameNormalized}"`, act.id, act.title);
+                                      }
+                                      return false;
+                                    } else {
+                                      if (debugActivities) {
+                                        console.log(`✅ [DEBUG Filtro Curso Legacy] MATCH: act.courseId="${actCourseId}" == selectedCourseNameNormalized="${selectedCourseNameNormalized}"`, act.id, act.title);
+                                      }
+                                    }
+                                  }
+
+                                  if (actSectionId) {
+                                    if (actSectionId.length <= 2) {
+                                      // Letra
+                                      if (!sectionLetter || actSectionId.toLowerCase() !== sectionLetter) {
+                                        if (debugActivities) {
+                                          console.log(`❌ [DEBUG Filtro Sección-Letra] Rechazado: act.sectionId="${actSectionId}" != sectionLetter="${sectionLetter}"`, act.id, act.title);
+                                        }
+                                        return false;
+                                      } else {
+                                        if (debugActivities) {
+                                          console.log(`✅ [DEBUG Filtro Sección-Letra] ACEPTADO por letra: sectionId="${actSectionId}" == sectionLetter="${sectionLetter}"`, act.id, act.title);
+                                        }
+                                      }
+                                    } else {
+                                      // UUID
+                                      if (actSectionId !== String(cascadeSectionId)) {
+                                        if (debugActivities) {
+                                          console.log(`❌ [DEBUG Filtro Sección-UUID] Rechazado: act.sectionId="${actSectionId}" != cascadeSectionId="${cascadeSectionId}"`, act.id, act.title);
+                                        }
+                                        return false;
+                                      }
+                                    }
+                                  } else {
+                                    // No trae sectionId: validar courseId (UUID o legacy)
+                                    if (selectedCourseId && selectedCourseNameNormalized) {
+                                      if (actCourseId && actCourseIdIsValid && actCourseId !== selectedCourseId) {
+                                        if (debugActivities) {
+                                          console.log(`❌ [DEBUG Filtro Sin-Sección] Rechazado: sin sectionId, courseId UUID="${actCourseId}" != selectedCourseId="${selectedCourseId}"`, act.id, act.title);
+                                        }
+                                        return false;
+                                      }
+                                      if (actCourseId && !actCourseIdIsValid && actCourseId !== selectedCourseNameNormalized) {
+                                        if (debugActivities) {
+                                          console.log(`❌ [DEBUG Filtro Sin-Sección Legacy] Rechazado: sin sectionId, courseId legacy="${actCourseId}" != selectedCourseNameNormalized="${selectedCourseNameNormalized}"`, act.id, act.title);
+                                        }
+                                        return false;
+                                      }
+                                      // Si courseId es legacy o UUID y coincide, aceptar
+                                      if (debugActivities && actCourseId) {
+                                        console.log(`✅ [DEBUG Filtro Sin-Sección] ACEPTADO: courseId="${actCourseId}" coincide`, act.id, act.title);
+                                      }
+                                    }
+                                  }
+                                }
+                                if (debugActivities) {
+                                  console.log(`✅ [DEBUG Filtro ACEPTADO FINAL]:`, act.id, act.title, `courseId=${act.courseId}, sectionId=${act.sectionId}`);
                                 }
                                 // Filtrar por nivel si corresponde
                                 if (levelFilter !== 'all' && selectedLevel && levelFilter !== selectedLevel) return false;
@@ -5339,8 +5423,17 @@ export default function GradesPage() {
                             const withSrc = activitiesForSubject.map(a => ({ ...a, __semSrc: pickSemesterBaseSource(a) }));
                             const real = withSrc.filter(a => a.__semSrc !== 'createdAt');
                             const onlyCreated = withSrc.filter(a => a.__semSrc === 'createdAt');
-                            if (real.length && (semester === '1' || semester === '2')) {
-                              activitiesForSubject = real; // preferir solo reales
+                            // Preferir fechas reales, pero completar con createdAt hasta 10 si es necesario
+                            if ((semester === '1' || semester === '2')) {
+                              if (real.length >= 10) {
+                                activitiesForSubject = real.slice(0, 10);
+                              } else if (real.length > 0) {
+                                const needed = 10 - real.length;
+                                activitiesForSubject = [...real, ...onlyCreated.slice(0, needed)];
+                              } else {
+                                // solo createdAt disponibles para este semestre: mantenerlas
+                                activitiesForSubject = onlyCreated;
+                              }
                             }
                             // Límite específico solicitado: 1er semestre Lenguaje debe mostrar solo 6
                             // Eliminada poda específica a 6: mostrar actividades reales tal cual (5 en 1er semestre según CSV)
