@@ -19,6 +19,14 @@ import { getAllAvailableSubjects } from '@/lib/subjects-colors';
 import { getSubjectsForCourse as getBooksSubjectsForCourse, getAllCourses as getAllBooksCourses } from '@/lib/books-data';
 import { contentDB } from '@/lib/sql-content';
 
+// Interface para información académica del estudiante
+interface StudentCourseInfo {
+  courseName: string;
+  sectionName: string;
+  subjects: string[];
+  hasAssignment: boolean;
+}
+
 // Mock Data - UserProfile actualizado para nueva estructura
 const userProfileData: UserProfile = {
   name: "Felipe",
@@ -939,122 +947,134 @@ export default function PerfilClient() {
     };
   };
 
-  // ✨ FUNCIÓN PARA OBTENER INFORMACIÓN DEL ESTUDIANTE (CURSO Y SECCIÓN) ✨
+  // ✨ FUNCIÓN PARA OBTENER INFORMACIÓN DEL ESTUDIANTE (CURSO, SECCIÓN Y ASIGNATURAS) ✨
+  // FUENTE DE VERDAD: Gestión de Usuarios (courseId, sectionId) y Cursos y Secciones (subjects por courseId)
   const getStudentCourseInfo = (fullUserData: any) => {
     if (!fullUserData || fullUserData.role !== 'student') return null;
 
+    // Helper: obtener datasets considerando año actual (clave con sufijo -YYYY si existe)
+    const getYearAwareData = (baseKey: string) => {
+      const year = new Date().getFullYear();
+      const withYear = localStorage.getItem(`${baseKey}-${year}`);
+      const raw = withYear || localStorage.getItem(baseKey);
+      try { return raw ? JSON.parse(raw) : []; } catch { return []; }
+    };
+
+    // Cargar datasets principales (preferir año actual)
+    const courses = getYearAwareData('smart-student-courses');
+    const sections = getYearAwareData('smart-student-sections');
+    const subjectsData = getYearAwareData('smart-student-subjects');
+    const studentAssignments = getYearAwareData('smart-student-student-assignments');
+
+    // Orden deseado para mostrar badges (si existen en el curso)
+    const preferredOrder = [
+      'Ciencias Naturales',
+      'Historia, Geografía y Ciencias Sociales',
+      'Lenguaje y Comunicación',
+      'Matemáticas'
+    ];
+
+    // Obtener asignaturas desde estructura "Cursos y Secciones" (subjectsData) para un courseId
+    const getSubjectsForCourseId = (courseId: string, courseName: string): string[] => {
+      if (!courseId) return [];
+      // subjectsData: array de objetos Subject con courseId
+      const filtered = subjectsData.filter((s: any) => s.courseId === courseId);
+  let names: string[] = filtered.map((s: any) => String(s.name)).filter(Boolean) as string[];
+      // Si no hay subjects configurados, intentar fallback a libros
+      if (names.length === 0 && courseName) {
+        names = (getBooksSubjectsForCourse(courseName) || []);
+      }
+      // Reordenar según preferredOrder manteniendo el resto al final
+  const ordered: string[] = [];
+  preferredOrder.forEach((p: string) => { if (names.includes(p)) ordered.push(p); });
+  names.forEach((n: string) => { if (!ordered.includes(n)) ordered.push(n); });
+      return ordered;
+    };
+
     try {
-      console.log('🔍 Analizando datos del estudiante:', fullUserData.username);
-
-      // Obtener cursos y secciones del sistema
-      const courses = JSON.parse(localStorage.getItem('smart-student-courses') || '[]');
-      const sections = JSON.parse(localStorage.getItem('smart-student-sections') || '[]');
-
-      console.log('📊 Datos del sistema:', { 
-        courses: courses.length, 
-        sections: sections.length,
-        studentId: fullUserData.id,
+      console.log('[Perfil][Student] Analizando datos académico-estudiante:', {
+        username: fullUserData.username,
         courseId: fullUserData.courseId,
         sectionId: fullUserData.sectionId
       });
 
-      // PRIMERA PRIORIDAD: Buscar curso y sección directamente del usuario (datos de gestión)
+      // 1. PRIORIDAD: courseId y sectionId directamente en el usuario (Gestión de Usuarios)
       if (fullUserData.courseId && fullUserData.sectionId) {
         const course = courses.find((c: any) => c.id === fullUserData.courseId);
         const section = sections.find((s: any) => s.id === fullUserData.sectionId);
-        
-        console.log('🎯 Curso y sección encontrados (gestión):', { 
-          course: course?.name,
-          section: section?.name
-        });
-
         if (course && section) {
+          const subjects = getSubjectsForCourseId(course.id, course.name);
+          console.log('[Perfil][Student] Datos obtenidos por courseId/sectionId directos:', { course: course.name, section: section.name, subjects });
           return {
             courseName: course.name,
             sectionName: section.name,
+            subjects,
             hasAssignment: true
           };
         }
       }
 
-      // SEGUNDA PRIORIDAD: Buscar en asignaciones de estudiantes (fallback)
-      const studentAssignments = JSON.parse(localStorage.getItem('smart-student-student-assignments') || '[]');
-      const studentAssignment = studentAssignments.find((assignment: any) => 
-        assignment.studentId === fullUserData.id
-      );
-
-      console.log('📋 Asignación del estudiante (fallback):', studentAssignment);
-
-      if (studentAssignment) {
-        const course = courses.find((c: any) => c.id === studentAssignment.courseId);
-        const section = sections.find((s: any) => s.id === studentAssignment.sectionId);
-        
-        console.log('🎯 Curso y sección encontrados (asignaciones):', { 
-          course: course?.name,
-          section: section?.name
-        });
-
+      // 2. PRIORIDAD: Buscar una asignación en studentAssignments
+      const assignment = studentAssignments.find((a: any) => a.studentId === fullUserData.id);
+      if (assignment) {
+        const course = courses.find((c: any) => c.id === assignment.courseId);
+        const section = sections.find((s: any) => s.id === assignment.sectionId);
         if (course && section) {
+          const subjects = getSubjectsForCourseId(course.id, course.name);
+          console.log('[Perfil][Student] Datos obtenidos por asignación:', { course: course.name, section: section.name, subjects });
           return {
             courseName: course.name,
             sectionName: section.name,
+            subjects,
             hasAssignment: true
           };
         }
       }
 
-      // Si no hay asignación específica, buscar en activeCourses del usuario
-      console.log('⚠️ No se encontró asignación específica, revisando activeCourses');
-      
-      if (fullUserData.activeCourses && Array.isArray(fullUserData.activeCourses) && fullUserData.activeCourses.length > 0) {
-        const firstCourse = fullUserData.activeCourses[0];
-        let courseName = typeof firstCourse === 'string' ? firstCourse : (firstCourse?.name || null);
-        let sectionName = 'A'; // Sección por defecto
-        
-        // Parsear el formato "X Básico - Sección Y" correctamente
-        if (typeof courseName === 'string' && courseName.includes(' - Sección ')) {
-          const parts = courseName.split(' - Sección ');
-          if (parts.length >= 2) {
-            courseName = parts[0]; // Ej: "5to Básico"
-            sectionName = parts[1].split(' - ')[0]; // Primera sección mencionada
-          }
-        }
-        
-        if (courseName) {
+      // 3. Fallback: parsear activeCourses estilo "1ro Básico - Sección A"
+      if (Array.isArray(fullUserData.activeCourses) && fullUserData.activeCourses.length > 0) {
+        let raw = fullUserData.activeCourses[0];
+        if (typeof raw === 'string') {
+          let courseName = raw;
+          let sectionName = 'A';
+          const m = raw.match(/^(.+?)\s*-\s*Sección\s*([A-Z])$/i);
+          if (m) { courseName = m[1].trim(); sectionName = m[2].toUpperCase(); }
+          const course = courses.find((c: any) => c.name === courseName);
+          const section = course ? sections.find((s: any) => s.courseId === course.id && s.name === sectionName) : null;
+          const subjects = course ? getSubjectsForCourseId(course.id, course.name) : [];
+          console.log('[Perfil][Student] Fallback activeCourses:', { courseName, sectionName, subjects });
           return {
             courseName: courseName,
             sectionName: sectionName,
+            subjects,
             hasAssignment: false
           };
         }
       }
 
-      // Si no hay datos específicos, usar el primer curso disponible del sistema
-      console.log('⚠️ No se encontraron datos en activeCourses, usando primer curso disponible');
-      
+      // 4. Último fallback: primer curso disponible del sistema
       if (courses.length > 0) {
-        const defaultCourse = courses[0];
-        const defaultSection = sections.find((s: any) => s.courseId === defaultCourse.id);
-        
-        if (defaultCourse && defaultSection) {
-          console.log(`🎯 Usando curso por defecto: ${defaultCourse.name} - Sección ${defaultSection.name}`);
-          return {
-            courseName: defaultCourse.name,
-            sectionName: defaultSection.name,
-            hasAssignment: false
-          };
-        }
+        const fallbackCourse = courses[0];
+        const fallbackSection = sections.find((s: any) => s.courseId === fallbackCourse.id) || { name: 'A' };
+        const subjects = getSubjectsForCourseId(fallbackCourse.id, fallbackCourse.name);
+        console.log('[Perfil][Student] Fallback primer curso del sistema:', { course: fallbackCourse.name, section: fallbackSection?.name, subjects });
+        return {
+          courseName: fallbackCourse.name,
+          sectionName: fallbackSection.name,
+          subjects,
+          hasAssignment: false
+        };
       }
 
-      // Último fallback: indicar que no hay datos disponibles
-      console.log('❌ No se pudieron obtener datos académicos');
+      console.warn('[Perfil][Student] No se pudo determinar curso/sección/asignaturas');
       return null;
-
-    } catch (error) {
-      console.error('Error al obtener información del estudiante:', error);
+    } catch (e) {
+      console.error('[Perfil][Student] Error en getStudentCourseInfo:', e);
       return null;
     }
   };
+
+  // (Fin getStudentCourseInfo) — se eliminó lógica antigua basada sólo en nombres genéricos
 
   // ✨ ACTUALIZAR PERFIL CON CONVERSIÓN DE IDS A NOMBRES - VERSIÓN DEFINITIVA ✨
 
@@ -1901,8 +1921,9 @@ export default function PerfilClient() {
                           }
                           
                           return (
-                            <div className="space-y-2">
-                              <div className="flex items-center gap-2">
+                            <div className="space-y-3">
+                              {/* Curso y sección */}
+                              <div className="flex items-center gap-2 flex-wrap">
                                 <Badge variant="outline" className="text-xs font-semibold bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/50 dark:text-blue-300 dark:border-blue-700">
                                   {studentInfo.courseName} - {translate('userManagementSection')} {studentInfo.sectionName}
                                 </Badge>
@@ -1912,6 +1933,34 @@ export default function PerfilClient() {
                                   </Badge>
                                 )}
                               </div>
+                              
+                              {/* Asignaturas */}
+                              {studentInfo.subjects && studentInfo.subjects.length > 0 && (
+                                <div className="space-y-1">
+                                  <div className="text-xs font-medium text-gray-600 dark:text-slate-400">
+                                    Asignaturas ({studentInfo.subjects.length}):
+                                  </div>
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    {studentInfo.subjects.map((subjectName: string) => {
+                                      const subjectInfo = getSubjectInfo(subjectName);
+                                      return (
+                                        <Badge
+                                          key={subjectName}
+                                          className="text-xs font-bold border-0 px-2 py-1"
+                                          style={{
+                                            backgroundColor: subjectInfo.bgColor,
+                                            color: subjectInfo.textColor
+                                          }}
+                                          title={subjectName}
+                                        >
+                                          {subjectInfo.abbreviation}
+                                        </Badge>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              )}
+                              
                               {!studentInfo.hasAssignment && (
                                 <div className="text-xs text-gray-500 dark:text-gray-400">
                                   ⚠️ Datos basados en configuración por defecto. Contacta al administrador para asignación específica.
