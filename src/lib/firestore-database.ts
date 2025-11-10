@@ -825,6 +825,20 @@ export class FirestoreDatabaseService {
   }
 
   private fromFirestoreActivity(data: DocumentData): ActivityRecord {
+    const sanitize = (v: any) => typeof v === 'string' ? v.normalize('NFC').replace(/\s+/g, ' ').trim() : v;
+    const isLikelyMojibake = (s: string) => /\b(ao|anos|organos|alimentacin|evaluacion|rganos|estacin|estaciones|cin)\b/i.test(s);
+    const repairBasic = (s: string): string => {
+      return s
+  .replace(/\bano(s?)\b/gi, 'año$1')
+  .replace(/\b(del|el|al|un|este|cada|por) ao\b/gi, (_, det) => `${det} año`)
+  .replace(/\bao\b/gi, 'año')
+        .replace(/\borganos\b/gi, 'órganos')
+        .replace(/rganos/gi, 'órganos')
+        .replace(/alimentacin/gi, 'alimentación')
+        .replace(/evaluacion/gi, 'evaluación')
+        .replace(/estacion(es?)/gi, 'estación$1')
+        .replace(/cin(\b)/gi, 'ción$1');
+    };
     const toISO = (value: any) => {
       if (value?.toDate) {
         try { return value.toDate().toISOString(); } catch { return null; }
@@ -832,13 +846,25 @@ export class FirestoreDatabaseService {
       return value ?? null;
     };
 
-    return {
+    const out = {
       ...data,
       createdAt: toISO(data.createdAt) || new Date().toISOString(),
       startAt: toISO(data.startAt),
       openAt: toISO(data.openAt),
       dueDate: toISO(data.dueDate),
     } as ActivityRecord;
+
+    // Sanitización conservadora
+    if (out.title) {
+      out.title = sanitize(out.title);
+      if (isLikelyMojibake(out.title)) out.title = repairBasic(out.title);
+    }
+    if ((out as any).subjectName) {
+      (out as any).subjectName = sanitize((out as any).subjectName);
+      if (isLikelyMojibake((out as any).subjectName)) (out as any).subjectName = repairBasic((out as any).subjectName);
+    }
+
+    return out;
   }
 
     /**
@@ -1087,26 +1113,64 @@ export class FirestoreDatabaseService {
     return this.saveActivities(activities);
   }
 
-  async getActivitiesByYear(year: number): Promise<{ activities: ActivityRecord[] }> {
+  /**
+   * Obtiene actividades por año con filtros opcionales.
+   * Filtros soportados: courseId (optimiza recorrido), sectionId, subjectId.
+   * Compatibilidad: la firma anterior (solo año) sigue funcionando.
+   */
+  async getActivitiesByYear(year: number, filters?: { courseId?: string | null; sectionId?: string | null; subjectId?: string | null }): Promise<{ activities: ActivityRecord[] }> {
     try {
       const db = this.getDb();
       const allActivities: ActivityRecord[] = [];
+      const sanitize = (v: any) => typeof v === 'string' ? v.normalize('NFC').replace(/\s+/g, ' ').trim() : v;
+      const isLikelyMojibake = (s: string) => /\b(ao|anos|organos|alimentacin|evaluacion|rganos|estacin|estaciones|cin)\b/i.test(s);
+      const repairBasic = (s: string): string => {
+        // Reglas muy conservadoras para no sobrecorregir
+        return s
+          .replace(/\bano(s?)\b/gi, 'año$1')
+          .replace(/\borganos\b/gi, 'órganos')
+          .replace(/rganos/gi, 'órganos')
+          .replace(/alimentacin/gi, 'alimentación')
+          .replace(/evaluacion/gi, 'evaluación')
+          .replace(/estacion(es?)/gi, 'estación$1')
+          .replace(/cin(\b)/gi, 'ción$1');
+      };
 
-      const coursesSnapshot = await getDocs(collection(db, 'courses'));
+      const { courseId, sectionId, subjectId } = filters || {};
 
-      for (const courseDoc of coursesSnapshot.docs) {
-        const courseId = courseDoc.id;
-        const activitiesRef = collection(db, `courses/${courseId}/activities`);
-        const activitiesSnapshot = await getDocs(query(activitiesRef, where('year', '==', year)));
+      // Si se especifica courseId, limitar a ese curso para reducir lecturas
+      const courseDocs = [] as any[];
+      if (courseId) {
+        const specific = await getDoc(doc(db, 'courses', String(courseId)));
+        if (specific.exists()) courseDocs.push(specific);
+        else return { activities: [] }; // curso inexistente: retornar vacío
+      } else {
+        const coursesSnapshot = await getDocs(collection(db, 'courses'));
+        courseDocs.push(...coursesSnapshot.docs);
+      }
 
-        activitiesSnapshot.forEach(docSnap => {
-          allActivities.push(this.fromFirestoreActivity(docSnap.data()));
+      for (const courseDoc of courseDocs) {
+        const cId = courseDoc.id;
+        const activitiesRef = collection(db, `courses/${cId}/activities`);
+        const constraints: QueryConstraint[] = [where('year', '==', year)];
+        if (sectionId) constraints.push(where('sectionId', '==', sectionId));
+        if (subjectId) constraints.push(where('subjectId', '==', subjectId));
+        const q = query(activitiesRef, ...constraints);
+        const snap = await getDocs(q);
+        snap.forEach(docSnap => {
+          const raw = this.fromFirestoreActivity(docSnap.data());
+          // Sanitización ligera y reparación mínima (solo si parece mojibake)
+          raw.title = sanitize(raw.title);
+          if (raw.subjectName) raw.subjectName = sanitize(raw.subjectName);
+          if (raw.title && isLikelyMojibake(raw.title)) raw.title = repairBasic(raw.title);
+          if (raw.subjectName && isLikelyMojibake(raw.subjectName)) raw.subjectName = repairBasic(raw.subjectName);
+          allActivities.push(raw);
         });
       }
 
       return { activities: allActivities };
     } catch (error) {
-      console.error('Error obteniendo actividades:', error);
+      console.error('Error obteniendo actividades (con filtros opcionales):', error);
       return { activities: [] };
     }
   }

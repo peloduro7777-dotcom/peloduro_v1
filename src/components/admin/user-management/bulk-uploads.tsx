@@ -912,6 +912,7 @@ export default function BulkUploads() {
           const tipoStr = (r['tipo'] || r['type'] || 'evaluacion').toString().toLowerCase();
           const notaStr = r['nota'] || r['score'] || '';
           const fechaStr = r['fecha'] || r['gradedat'] || r['date'] || '';
+          const tema = r['tema'] || r['topic'] || r['theme'] || ''; // Campo OPCIONAL
 
           if (!nombre || !rut || !curso || !notaStr || !fechaStr) continue;
           const score = parseScore(notaStr);
@@ -927,7 +928,10 @@ export default function BulkUploads() {
           const iso = date.toISOString();
           const nowIso = new Date().toISOString();
 
-          list.push({
+          // Construir el título: usar tema si existe, sino usar asignatura + fecha
+          const title = tema ? String(tema).trim() : `${asignatura || 'Evaluación'} ${iso.slice(0,10)}`;
+
+          const gradeRecord: any = {
             id,
             testId,
             studentId: String(rut),
@@ -936,13 +940,20 @@ export default function BulkUploads() {
             courseId,
             sectionId,
             subjectId,
-            title: `${asignatura || 'Evaluación'} ${iso.slice(0,10)}`,
+            title,
             gradedAt: iso,
             year: selectedYear,
             type,
             createdAt: nowIso,
             updatedAt: nowIso,
-          });
+          };
+
+          // Agregar tema solo si existe (campo opcional)
+          if (tema && String(tema).trim()) {
+            gradeRecord.topic = String(tema).trim();
+          }
+
+          list.push(gradeRecord);
         }
 
         if (list.length === 0) {

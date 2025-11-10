@@ -318,7 +318,28 @@
                         maxGrade: 100,
                         percentage: parseFloat(cal.nota),
                         date: cal.fecha,
-                        gradedAt: firebase.firestore.Timestamp.fromDate(new Date(cal.fecha)),
+                        // ✅ Parser robusto DD-MM-YYYY / DD/MM/YYYY para conservar día local
+                        gradedAt: (() => {
+                            const raw = cal.fecha || cal.Fecha || cal.gradedAt;
+                            const parseCsvDayFirst = (s) => {
+                                if (!s || typeof s !== 'string') return null;
+                                const t = s.trim();
+                                if (t.includes('T')) return null; // ya ISO
+                                const m = t.match(/^([0-9]{1,2})[\/-]([0-9]{1,2})[\/-]([0-9]{4})$/);
+                                if (!m) return null;
+                                const d = +m[1]; const mo = +m[2]; const y = +m[3];
+                                if (!(d>=1&&d<=31&&mo>=1&&mo<=12)) return null;
+                                // Mediodía local evita desfase día anterior por timezone
+                                return new Date(y, mo-1, d, 12, 0, 0, 0);
+                            };
+                            let dt = parseCsvDayFirst(raw);
+                            if (!dt) {
+                                // Intentar parse directo y si falla usar fecha actual
+                                const direct = new Date(raw);
+                                dt = isNaN(direct.getTime()) ? new Date() : direct;
+                            }
+                            return firebase.firestore.Timestamp.fromDate(dt);
+                        })(),
                         semester: cal.fecha < '2025-07-01' ? 1 : 2,
                         year: CONFIG.YEAR,
                         status: 'graded',

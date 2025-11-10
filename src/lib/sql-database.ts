@@ -127,27 +127,36 @@ export class SQLDatabaseService {
     console.log(`📤 [SQL DATABASE] insertGrades iniciado con ${grades.length} registros`);
     
     // Adaptar a snake_case para el esquema SQL
-    const mapGrade = (g: GradeRecord) => ({
-      id: g.id,
-      test_id: g.testId,
-      student_id: g.studentId,
-      student_name: g.studentName,
-      score: g.score,
-      course_id: g.courseId,
-      section_id: g.sectionId,
-      subject_id: g.subjectId,
-      title: g.title,
-      graded_at: g.gradedAt,
-      year: g.year,
-      type: g.type,
-      created_at: g.createdAt,
-      updated_at: g.updatedAt,
-    });
+    const mapGrade = (g: GradeRecord) => {
+      const mapped: any = {
+        id: g.id,
+        test_id: g.testId,
+        student_id: g.studentId,
+        student_name: g.studentName,
+        score: g.score,
+        course_id: g.courseId,
+        section_id: g.sectionId,
+        subject_id: g.subjectId,
+        title: g.title,
+        graded_at: g.gradedAt,
+        year: g.year,
+        type: g.type,
+        created_at: g.createdAt,
+        updated_at: g.updatedAt,
+      };
+      
+      // Agregar campo topic opcional (tema de la actividad)
+      if ((g as any).topic) {
+        mapped.topic = (g as any).topic;
+      }
+      
+      return mapped;
+    };
     
-    // Filtro de seguridad: mantener solo claves válidas snake_case
+    // Filtro de seguridad: mantener solo claves válidas snake_case (incluye topic opcional)
     const allowedKeys = new Set([
       'id', 'test_id', 'student_id', 'student_name', 'score', 'course_id', 'section_id',
-      'subject_id', 'title', 'graded_at', 'year', 'type', 'created_at', 'updated_at'
+      'subject_id', 'title', 'graded_at', 'year', 'type', 'created_at', 'updated_at', 'topic'
     ]);
     const sanitize = (obj: any) => Object.fromEntries(Object.entries(obj).filter(([k]) => allowedKeys.has(k)));
 
@@ -292,22 +301,31 @@ export class SQLDatabaseService {
       .select('*')
       .eq('year', year);
     if (error) throw error;
-    const rows = (data || []).map((g: any) => ({
-      id: g.id,
-      testId: g.test_id,
-      studentId: g.student_id,
-      studentName: g.student_name,
-      score: g.score,
-      courseId: g.course_id,
-      sectionId: g.section_id,
-      subjectId: g.subject_id,
-      title: g.title,
-      gradedAt: g.graded_at,
-      year: g.year,
-      type: g.type,
-      createdAt: g.created_at,
-      updatedAt: g.updated_at,
-    })) as GradeRecord[];
+    const rows = (data || []).map((g: any) => {
+      const grade: any = {
+        id: g.id,
+        testId: g.test_id,
+        studentId: g.student_id,
+        studentName: g.student_name,
+        score: g.score,
+        courseId: g.course_id,
+        sectionId: g.section_id,
+        subjectId: g.subject_id,
+        title: g.title,
+        gradedAt: g.graded_at,
+        year: g.year,
+        type: g.type,
+        createdAt: g.created_at,
+        updatedAt: g.updated_at,
+      };
+      
+      // Agregar topic si existe
+      if (g.topic) {
+        grade.topic = g.topic;
+      }
+      
+      return grade;
+    }) as GradeRecord[];
     return { grades: rows };
   }
 
@@ -508,7 +526,7 @@ export type ActivityRecord = {
 declare module './sql-database' {
   interface SQLDatabaseService {
     insertActivities(activities: ActivityRecord[]): Promise<{ success: boolean; logs: string[] }>
-    getActivitiesByYear(year: number): Promise<{ activities: ActivityRecord[] }>
+  getActivitiesByYear(year: number, filters?: { courseId?: string | null; sectionId?: string | null; subjectId?: string | null }): Promise<{ activities: ActivityRecord[] }>
     deleteActivitiesByYear(year: number): Promise<{ success: boolean; deleted: number }>
     clearAllActivities(): Promise<{ success: boolean; logs: string[] }>
   }

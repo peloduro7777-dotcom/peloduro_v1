@@ -74,32 +74,39 @@ function toId(...parts: string[]): string {
     .join('-');
 }
 
-// Parseo flexible de fechas: admite YYYY-MM-DD, DD/MM/YYYY, DD-MM-YYYY
+// Parseo flexible de fechas con MEDIODÍA LOCAL para evitar retrocesos por zona horaria
+// Acepta: YYYY-MM-DD, YYYY/MM/DD, DD-MM-YYYY, DD/MM/YYYY (y variantes con puntos)
 function parseFlexibleDate(input: string): Date | null {
-  const s = String(input || '').trim();
-  if (!s) return null;
-  // Normalizar separadores
-  const t = s.replaceAll('.', '/').replaceAll('-', '/');
-  // Formato YYYY/MM/DD
-  const ymd = /^\d{4}\/\d{1,2}\/\d{1,2}$/;
-  // Formato DD/MM/YYYY
-  const dmy = /^\d{1,2}\/\d{1,2}\/\d{4}$/;
-  let iso = '';
-  if (ymd.test(t)) {
-    iso = t.replaceAll('/', '-');
-  } else if (dmy.test(t)) {
-    const [d, m, y] = t.split('/');
-    const dd = d.padStart(2, '0');
-    const mm = m.padStart(2, '0');
-    iso = `${y}-${mm}-${dd}`;
-  } else {
-    // Intento directo
-    const d = new Date(s);
-    if (!isNaN(d.getTime())) return d;
-    return null;
+  const raw = String(input || '').trim();
+  if (!raw) return null;
+
+  // Si trae hora (T o ':'), respetar el tiempo usando el parser nativo
+  if (/[Tt]|:\d{2}/.test(raw)) {
+    const d = new Date(raw);
+    return isNaN(d.getTime()) ? null : d;
   }
-  const d = new Date(iso);
-  return isNaN(d.getTime()) ? null : d;
+
+  // Normalizar separadores a '/'
+  const t = raw.replaceAll('.', '/').replaceAll('-', '/');
+  const ymd = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/; // YYYY/MM/DD
+  const dmy = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/; // DD/MM/YYYY
+
+  let y = 0, m = 0, d = 0;
+  let match: RegExpMatchArray | null;
+  if ((match = t.match(ymd))) {
+    y = Number(match[1]); m = Number(match[2]); d = Number(match[3]);
+  } else if ((match = t.match(dmy))) {
+    d = Number(match[1]); m = Number(match[2]); y = Number(match[3]);
+  } else {
+    // Intento final con Date nativo (por si viene en otro formato entendible)
+    const nd = new Date(raw);
+    return isNaN(nd.getTime()) ? null : nd;
+  }
+
+  if (!y || !m || !d) return null;
+  // Usar 12:00 (mediodía) hora LOCAL para que el día mostrado sea el del CSV sin retroceso
+  const localNoon = new Date(y, m - 1, d, 12, 0, 0, 0);
+  return isNaN(localNoon.getTime()) ? null : localNoon;
 }
 
 // Convierte nota de string a número; acepta 0-100 o 1.0-7.0
@@ -373,7 +380,7 @@ export async function POST(request: NextRequest) {
   let saved = 0;
   let errors: string[] = [];
   const grades: any[] = [];
-  const activitiesMap = new Map<string, any>(); // key por (courseId|subject|type|fecha)
+  const activitiesMap = new Map<string, any>(); // key por (courseId|section|subject|type|fecha)
 
   console.log(`📦 Total de filas a procesar: ${rows.length}`);
 
@@ -457,7 +464,9 @@ export async function POST(request: NextRequest) {
         const asignatura = getColumnValue(row, ['asignatura', 'subject', 'subjectid']);
         const profesor = getColumnValue(row, ['profesor', 'teacher', 'teachername']);
         const fechaStr = getColumnValue(row, ['fecha', 'gradedat', 'date']);
-        const tipoStr = getColumnValue(row, ['tipo', 'type']);
+  const tipoStr = getColumnValue(row, ['tipo', 'type']);
+  // Nuevo: campo opcional de tema
+  const temaStr = getColumnValue(row, ['tema', 'topic', 'theme']);
         const notaStr = getColumnValue(row, ['nota', 'score']);
 
         // Debug para primeras filas problemáticas
@@ -513,17 +522,23 @@ export async function POST(request: NextRequest) {
 
         const now = new Date();
 
-        // ===== Construcción de Activity (una por combinación curso+asignatura+tipo+fecha) =====
+        // ===== Construcción de Activity (una por combinación curso+SECCIÓN+asignatura+tipo+fecha) =====
         if (asignatura) {
-          const actKey = [courseId, toId(asignatura), type, gradedAt.toISOString().slice(0,10)].join('|');
+          const sectionKey = seccion ? toId(seccion) : 'all';
+          const day = gradedAt.toISOString().slice(0,10);
+          const actKey = [courseId, sectionKey, toId(asignatura), type, day].join('|');
           if (!activitiesMap.has(actKey)) {
-            const activityId = toId(asignatura, type, String(+gradedAt));
+            // ID único dentro del curso; incluir sección para distinguir A/B
+            const activityId = toId(asignatura, type, day, sectionKey);
             const activityDoc = {
               id: activityId,
               taskType: type,
-              title: `${type.toUpperCase()} ${asignatura} ${gradedAt.toISOString().slice(0,10)}`,
+              // Usar tema si existe, de lo contrario fallback al formato anterior
+              title: (temaStr && String(temaStr).trim()) || `${type.toUpperCase()} ${asignatura} ${gradedAt.toISOString().slice(0,10)}`,
               subjectId: toId(asignatura),
               subjectName: asignatura,
+              // Guardar topic también en la actividad para referencia (opcional)
+              topic: (temaStr && String(temaStr).trim()) || undefined,
               courseId,
               sectionId: seccion ? toId(seccion) : null,
               createdAt: admin.firestore.Timestamp.fromDate(now),
@@ -550,13 +565,16 @@ export async function POST(request: NextRequest) {
           courseId,
           sectionId: seccion ? toId(seccion) : null,
           subjectId: asignatura ? toId(asignatura) : null,
-          title: `${asignatura || 'Evaluación'} ${gradedAt.toISOString().slice(0, 10)}`,
+          // Título: usar tema si existe
+          title: (temaStr && String(temaStr).trim()) || `${asignatura || 'Evaluación'} ${gradedAt.toISOString().slice(0, 10)}`,
           gradedAt: admin.firestore.Timestamp.fromDate(gradedAt),
           year,
           type,
           createdAt: admin.firestore.Timestamp.fromDate(now),
           updatedAt: admin.firestore.Timestamp.fromDate(now),
           teacherName: profesor || null,
+          // Campo opcional 'topic' para UI/burbujas
+          ...(temaStr && String(temaStr).trim() ? { topic: String(temaStr).trim() } : {}),
         };
 
         // Agregar al batch

@@ -13,11 +13,13 @@ create table if not exists public.grades (
   year integer not null,
   type text,
   created_at timestamptz,
-  updated_at timestamptz
+  updated_at timestamptz,
+  topic text  -- Campo opcional: tema o descripción pedagógica de la actividad
 );
 
 create index if not exists idx_grades_year on public.grades (year);
 create index if not exists idx_grades_student on public.grades (student_id);
+create index if not exists idx_grades_topic on public.grades (topic) where topic is not null;
 
 alter table public.grades enable row level security;
 drop policy if exists grades_select_public on public.grades;

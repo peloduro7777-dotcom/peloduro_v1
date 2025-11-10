@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '@/hooks/use-toast';
+import { useLanguage } from '@/contexts/language-context';
 import { isSupabaseEnabled, setForceIDB, isFirebaseEnabled } from '@/lib/sql-config';
 import { sqlDB } from '@/lib/idb-sql';
 import { firestoreDB } from '@/lib/firestore-database';
@@ -50,6 +51,7 @@ const attendanceAPI = {
 
 export function useAttendanceSQL() {
   const { toast } = useToast();
+  const { translate } = useLanguage();
   const [isConnected, setIsConnected] = useState(() => isSQLConnected());
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -292,7 +294,7 @@ export function useAttendanceSQL() {
         window.dispatchEvent(new CustomEvent('sqlAttendanceUpdated', { detail: { year: y, added: success, total: success } }));
       } catch {}
 
-      toast({ title: 'Carga SQL completada', description: `${success} asistencias subidas`, variant: 'default' });
+      toast({ title: translate('attendanceSQLCompleted'), description: `${success} ${translate('attendanceSQLUploadedCount')}`, variant: 'default' });
       return true;
     } catch (e: any) {
       setUploadProgress(prev => prev && ({
@@ -301,12 +303,12 @@ export function useAttendanceSQL() {
         logs: [...(prev?.logs || []), `❌ ${e?.message || 'Error en carga'}`],
         elapsedTime: prev ? (Date.now() - prev.startTime) : 0
       }));
-      toast({ title: 'Error en carga SQL', description: e?.message || 'Revisa la conexión y el archivo', variant: 'destructive' });
+      toast({ title: translate('attendanceSQLUploadError'), description: e?.message || translate('attendanceSQLCheckConnection'), variant: 'destructive' });
       return false;
     } finally {
       setIsUploading(false);
     }
-  }, [isUploading, isConnected, checkConnection, countByYear, countAll, toast]);
+  }, [isUploading, isConnected, checkConnection, countByYear, countAll, toast, translate]);
 
   const deleteAttendanceByYear = useCallback(async (year: number) => {
     if (isDeleting) return false;
@@ -333,16 +335,16 @@ export function useAttendanceSQL() {
         ? `Eliminados ${res.deleted}. Aún quedan ${remaining} registros (revisar RLS/filtros).`
         : `${res.deleted} registros`;
       setDeleteProgress(prev => prev && ({ ...prev, phase: 'completado', logs: [...(prev?.logs||[]), remaining > 0 ? `⚠️ Quedan ${remaining} registros` : '✅ Borrado completado'] }));
-      toast({ title: remaining > 0 ? 'Borrado parcial' : 'Asistencia SQL eliminada', description: msg, variant: remaining > 0 ? 'destructive' : 'default' });
+      toast({ title: remaining > 0 ? translate('attendanceSQLPartialDelete') : translate('attendanceSQLDeleted'), description: msg, variant: remaining > 0 ? 'destructive' : 'default' });
       return true;
     } catch (e: any) {
       setDeleteProgress(prev => prev && ({ ...prev, phase: 'error', logs: [...(prev?.logs||[]), `❌ ${e?.message||'Error'}`] }));
-      toast({ title: 'Error al eliminar asistencia', description: e?.message || 'No se pudo eliminar', variant: 'destructive' });
+      toast({ title: translate('attendanceSQLDeleteError'), description: e?.message || translate('attendanceSQLDeleteFailed'), variant: 'destructive' });
       return false;
     } finally {
       setIsDeleting(false);
     }
-  }, [isDeleting, isConnected, checkConnection, countByYear, countAll, toast]);
+  }, [isDeleting, isConnected, checkConnection, countByYear, countAll, toast, translate]);
 
   const getAttendanceByYear = useCallback(async (year: number) => {
     try {
@@ -362,10 +364,10 @@ export function useAttendanceSQL() {
       try { window.dispatchEvent(new CustomEvent('sqlAttendanceUpdated', { detail: { year, deleted: res.deleted, date: ymd, courseId, sectionId } })); } catch {}
       return res;
     } catch (e: any) {
-      toast({ title: 'Error al limpiar asistencia del día', description: e?.message || 'No se pudo limpiar', variant: 'destructive' });
+      toast({ title: translate('attendanceSQLClearDayError'), description: e?.message || translate('attendanceSQLClearDayFailed'), variant: 'destructive' });
       return { success: false, deleted: 0 };
     }
-  }, [isConnected, checkConnection, countByYear, countAll, toast]);
+  }, [isConnected, checkConnection, countByYear, countAll, toast, translate]);
 
   const upsertAttendance = useCallback(async (rows: AttendanceRecord[]) => {
     if (!rows || rows.length === 0) return { success: true };
@@ -379,10 +381,10 @@ export function useAttendanceSQL() {
       try { window.dispatchEvent(new CustomEvent('sqlAttendanceUpdated', { detail: { year: y, upserted: rows.length } })); } catch {}
       return { success: true };
     } catch (e: any) {
-      toast({ title: 'Error al guardar asistencia', description: e?.message || 'No se pudo guardar', variant: 'destructive' });
+      toast({ title: translate('attendanceSQLSaveError'), description: e?.message || translate('attendanceSQLSaveFailed'), variant: 'destructive' });
       return { success: false };
     }
-  }, [isConnected, checkConnection, countByYear, countAll, toast]);
+  }, [isConnected, checkConnection, countByYear, countAll, toast, translate]);
 
   const getStorageInfo = useCallback(() => ({ sqlSize: 'N/D', totalRecords: totalAttendance, storageUsage: 'N/D' }), [totalAttendance]);
 
@@ -394,13 +396,13 @@ export function useAttendanceSQL() {
       await countAll();
       setAttendanceCount(null);
       try { window.dispatchEvent(new CustomEvent('sqlAttendanceUpdated', { detail: { clearedAll: true } })); } catch {}
-      toast({ title: 'Asistencia SQL reiniciada', description: (res?.logs || []).join('\n') || 'Attendance limpia', variant: 'default' });
+      toast({ title: translate('attendanceSQLReset'), description: (res?.logs || []).join('\n') || translate('attendanceSQLResetClean'), variant: 'default' });
       return true;
     } catch (e: any) {
-      toast({ title: 'Error al reiniciar asistencia', description: e?.message || 'No se pudo limpiar', variant: 'destructive' });
+      toast({ title: translate('attendanceSQLResetError'), description: e?.message || translate('attendanceSQLResetFailed'), variant: 'destructive' });
       return false;
     }
-  }, [isConnected, checkConnection, countAll, toast]);
+  }, [isConnected, checkConnection, countAll, toast, translate]);
 
   // NUEVO: obtener stats precomputados del servidor (rápido)
   const getPrecomputedStats = useCallback(async (year: number) => {

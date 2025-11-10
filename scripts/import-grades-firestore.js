@@ -122,7 +122,35 @@ async function main() {
       }
 
       const score = Number(String(scoreRaw).replace(',', '.'));
-      const gradedAt = new Date(dateStr.includes('-') ? dateStr : dateStr.replaceAll('/', '-'));
+
+      // Parseo robusto de fechas con formato día-primero (DD-MM-YYYY o DD/MM/YYYY)
+      function parseDayFirstToDate(input) {
+        if (!input) return null;
+        const s = String(input).trim();
+        // Si ya parece ISO o YYYY-MM-DD, confiar en Date nativo
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
+          const d = new Date(s);
+          return isNaN(d.getTime()) ? null : d;
+        }
+        // DD-MM-YYYY o DD/MM/YYYY
+        const m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+        if (m) {
+          const dd = Number(m[1]);
+          const MM = Number(m[2]);
+          const yyyy = Number(m[3]);
+          if (!dd || !MM || !yyyy) return null;
+          // Usar mediodía local para evitar retrocesos por zona horaria
+          const d = new Date(yyyy, MM - 1, dd, 12, 0, 0, 0);
+          return isNaN(d.getTime()) ? null : d;
+        }
+        // Intento final con Date nativo
+        const d = new Date(s);
+        return isNaN(d.getTime()) ? null : d;
+      }
+
+      const gradedAtDate = parseDayFirstToDate(dateStr);
+      if (!gradedAtDate) { bad++; return; }
+      const gradedAt = gradedAtDate;
       const now = new Date();
 
       const courseId = toId(course);

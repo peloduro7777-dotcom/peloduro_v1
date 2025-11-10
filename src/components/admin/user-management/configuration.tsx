@@ -125,13 +125,15 @@ export default function Configuration() {
     setDbProvider(getCurrentProvider());
   }, []);
   
-  // Progreso de reinicio del sistema (eliminación) - ✅ ELIMINADO: Sección Reiniciar Sistema removida
-  // const [showResetProgressModal, setShowResetProgressModal] = useState(false);
-  // const [resetSystemProgress, setResetSystemProgress] = useState<{ phase: string; current: number; total: number }>({
-  //   phase: 'Preparando…',
-  //   current: 0,
-  //   total: 13,
-  // });
+  // Progreso de reinicio del sistema (eliminación)
+  const [showResetProgressModal, setShowResetProgressModal] = useState(false);
+  const [resetSystemProgress, setResetSystemProgress] = useState<{ phase: string; current: number; total: number }>({
+    phase: 'Preparando…',
+    current: 0,
+    total: 13,
+  });
+  const [showResetConfirmDialog, setShowResetConfirmDialog] = useState(false);
+  const [isResettingSystem, setIsResettingSystem] = useState(false);
 
   // Interceptor defensivo: normaliza a snake_case cualquier request REST a Supabase
   useEffect(() => {
@@ -3992,7 +3994,161 @@ export default function Configuration() {
   };
 
   // ==========================
-  // 📥 CARGA MASIVA POR EXCEL
+  // � REINICIAR SISTEMA COMPLETO
+  // ==========================
+  const handleResetSystem = async () => {
+    setIsResettingSystem(true);
+    setShowResetProgressModal(true);
+    
+    const totalSteps = 14;
+    let currentStep = 0;
+
+    const updateProgress = (phaseKey: string) => {
+      currentStep++;
+      setResetSystemProgress({
+        phase: translate(phaseKey),
+        current: currentStep,
+        total: totalSteps
+      });
+    };
+
+    try {
+      console.log('🔴 [RESET SYSTEM] Iniciando reinicio completo del sistema...');
+      
+      // Paso 1: Eliminar calificaciones de Firebase
+      updateProgress('resetProgressGrades');
+      try {
+        await deleteAllSQLGrades();
+        console.log('✅ Calificaciones de Firebase eliminadas');
+      } catch (e) {
+        console.warn('⚠️ Error al eliminar calificaciones de Firebase:', e);
+      }
+      
+      // Paso 2: Eliminar asistencia de Firebase
+      updateProgress('resetProgressAttendance');
+      try {
+        await clearAllAttendance();
+        console.log('✅ Asistencia de Firebase eliminada');
+      } catch (e) {
+        console.warn('⚠️ Error al eliminar asistencia de Firebase:', e);
+      }
+
+      // Paso 3: Eliminar estudiantes de LocalStorage
+      updateProgress('resetProgressStudents');
+      LocalStorageManager.setStudentsForYear(selectedYear, []);
+      console.log('✅ Estudiantes eliminados');
+
+      // Paso 4: Eliminar profesores de LocalStorage
+      updateProgress('resetProgressTeachers');
+      LocalStorageManager.setTeachersForYear(selectedYear, []);
+      console.log('✅ Profesores eliminados');
+
+      // Paso 5: Eliminar asignaciones de profesores
+      updateProgress('resetProgressTeacherAssignments');
+      LocalStorageManager.setTeacherAssignmentsForYear(selectedYear, []);
+      localStorage.removeItem('smart-student-teacher-assignments');
+      console.log('✅ Asignaciones de profesores eliminadas');
+
+      // Paso 6: Eliminar cursos
+      updateProgress('resetProgressCourses');
+      LocalStorageManager.setCoursesForYear(selectedYear, []);
+      localStorage.removeItem('smart-student-courses');
+      console.log('✅ Cursos eliminados');
+
+      // Paso 7: Eliminar secciones
+      updateProgress('resetProgressSections');
+      LocalStorageManager.setSectionsForYear(selectedYear, []);
+      localStorage.removeItem('smart-student-sections');
+      console.log('✅ Secciones eliminadas');
+
+      // Paso 8: Eliminar asignaturas
+      updateProgress('resetProgressSubjects');
+      LocalStorageManager.setSubjectsForYear(selectedYear, []);
+      console.log('✅ Asignaturas eliminadas');
+
+      // Paso 9: Eliminar asignaciones de estudiantes
+      updateProgress('resetProgressStudentAssignments');
+      LocalStorageManager.setStudentAssignmentsForYear(selectedYear, []);
+      localStorage.removeItem('smart-student-student-assignments');
+      console.log('✅ Asignaciones de estudiantes eliminadas');
+
+      // Paso 10: Eliminar calificaciones de LocalStorage
+      updateProgress('resetProgressGradesLS');
+      localStorage.removeItem('smart-student-test-grades');
+      localStorage.removeItem('smart-student-test-grades-cache');
+      console.log('✅ Calificaciones de LocalStorage eliminadas');
+
+      // Paso 11: Eliminar asistencia de LocalStorage
+      updateProgress('resetProgressAttendanceLS');
+      localStorage.removeItem('smart-student-attendance');
+      console.log('✅ Asistencia de LocalStorage eliminada');
+
+      // Paso 12: Limpiar usuarios (solo estudiantes y profesores del año)
+      updateProgress('resetProgressUsers');
+      const allUsers = JSON.parse(localStorage.getItem('smart-student-users') || '[]');
+      const admins = allUsers.filter((u: any) => u.role === 'admin');
+      safeSaveSmartStudentUsers(admins, 'resetSystem');
+      console.log('✅ Usuarios limpiados (admins preservados)');
+
+      // Paso 13: Disparar eventos de actualización
+      updateProgress('resetProgressEvents');
+      try {
+        window.dispatchEvent(new CustomEvent('usersUpdated', { detail: { action: 'reset-system' } }));
+        window.dispatchEvent(new CustomEvent('coursesChanged', { detail: { source: 'reset-system' } }));
+        window.dispatchEvent(new CustomEvent('sectionsChanged', { detail: { source: 'reset-system' } }));
+        window.dispatchEvent(new CustomEvent('teacherAssignmentsChanged', { detail: { action: 'reset-system' } }));
+        window.dispatchEvent(new CustomEvent('studentAssignmentsChanged', { detail: { action: 'reset-system' } }));
+        window.dispatchEvent(new CustomEvent('sqlGradesUpdated', { detail: { year: selectedYear, action: 'reset' } }));
+        window.dispatchEvent(new CustomEvent('sqlAttendanceUpdated', { detail: { year: selectedYear, action: 'reset' } }));
+      } catch (e) {
+        console.warn('⚠️ Error al disparar eventos:', e);
+      }
+
+      // Paso 14: Actualizar contadores
+      updateProgress('resetProgressCounters');
+      try {
+        await countGradesByYear(selectedYear);
+        await countAllGrades();
+        await countAttendanceByYear(selectedYear);
+        await countAllAttendance();
+        await getFirebaseCounters(selectedYear);
+      } catch (e) {
+        console.warn('⚠️ Error al actualizar contadores:', e);
+      }
+
+      // Finalizar
+      updateProgress('resetProgressComplete');
+      
+      toast({
+        title: translate('resetSystemSuccessTitle'),
+        description: translate('resetSystemSuccessDesc'),
+        variant: 'default'
+      });
+
+      // Recargar estadísticas
+      setSystemStats(getSystemStatistics());
+      setRefreshUsers(prev => prev + 1);
+
+      // Recargar la página después de 3 segundos
+      setTimeout(() => {
+        console.log('🔄 Recargando página después de reiniciar el sistema...');
+        window.location.reload();
+      }, 3000);
+
+    } catch (error) {
+      console.error('❌ Error al reiniciar el sistema:', error);
+      toast({
+        title: translate('resetSystemErrorTitle'),
+        description: translate('resetSystemErrorDesc'),
+        variant: 'destructive'
+      });
+      setIsResettingSystem(false);
+      setShowResetProgressModal(false);
+    }
+  };
+
+  // ==========================
+  // �📥 CARGA MASIVA POR EXCEL
   // ==========================
   const downloadUsersExcelTemplate = async () => {
     try {
@@ -7660,6 +7816,47 @@ export default function Configuration() {
                 </Button>
               </div>
             </div>
+
+            {/* Reset System */}
+            <div className="p-4 border-2 border-red-400 dark:border-red-600 rounded-lg flex flex-col bg-red-50/30 dark:bg-red-950/30">
+              <h4 className="font-medium mb-2 flex items-center text-red-700 dark:text-red-300">
+                <AlertTriangle className="w-4 h-4 mr-2" />
+                {translate('resetSystemTitle')}
+              </h4>
+              <p className="text-sm text-red-700 dark:text-red-300 mb-3 text-justify font-medium">
+                ⚠️ {translate('resetSystemDesc')}
+              </p>
+              
+              <div className="bg-red-100 dark:bg-red-950 border border-red-300 dark:border-red-700 rounded-md p-2 mb-3">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-3 h-3 text-red-600 dark:text-red-400 flex-shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-xs font-semibold text-red-800 dark:text-red-200 mb-1">
+                      {translate('resetSystemWarningTitle')}
+                    </p>
+                    <ul className="text-xs text-red-700 dark:text-red-300 space-y-0.5 list-disc list-inside">
+                      <li>{translate('resetSystemItem1')}</li>
+                      <li>{translate('resetSystemItem2')}</li>
+                      <li>{translate('resetSystemItem3')}</li>
+                      <li>{translate('resetSystemItem4')}</li>
+                      <li>{translate('resetSystemItem5')}</li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <div className="mt-auto">
+                <Button
+                  onClick={() => setShowResetConfirmDialog(true)}
+                  disabled={isResettingSystem}
+                  variant="destructive"
+                  className="w-full bg-red-600 hover:bg-red-700 text-white font-semibold"
+                >
+                  <AlertTriangle className="w-4 h-4 mr-2" />
+                  {isResettingSystem ? `${translate('resetSystemButton')}...` : translate('resetSystemButton')}
+                </Button>
+              </div>
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -8386,6 +8583,93 @@ export default function Configuration() {
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>
+
+  {/* Modal de confirmación para Reiniciar Sistema */}
+  <AlertDialog open={showResetConfirmDialog} onOpenChange={setShowResetConfirmDialog}>
+    <AlertDialogContent className="max-w-lg">
+      <AlertDialogHeader>
+        <AlertDialogTitle className="flex items-center gap-2 text-red-600 dark:text-red-400">
+          <AlertTriangle className="w-6 h-6" />
+          {translate('confirmResetSystemTitle')}
+        </AlertDialogTitle>
+        <AlertDialogDescription asChild>
+          <div className="space-y-3 pt-3">
+            <div className="bg-red-50 dark:bg-red-950 border-2 border-red-300 dark:border-red-800 rounded-lg p-4">
+              <p className="text-sm font-semibold text-red-800 dark:text-red-200 mb-2">
+                {translate('confirmResetSystemWarning')}
+              </p>
+              <ul className="text-sm text-red-700 dark:text-red-300 space-y-1 list-disc list-inside">
+                <li><strong>{translate('confirmResetItem1')}</strong></li>
+                <li><strong>{translate('confirmResetItem2')} ({selectedYear})</strong></li>
+                <li><strong>{translate('confirmResetItem3')}</strong></li>
+                <li><strong>{translate('confirmResetItem4')}</strong></li>
+                <li><strong>{translate('confirmResetItem5')}</strong></li>
+                <li><strong>{translate('confirmResetItem6')}</strong></li>
+              </ul>
+              <p className="text-sm font-semibold text-red-800 dark:text-red-200 mt-3">
+                ✅ {translate('confirmResetAdminsPreserved')}
+              </p>
+            </div>
+
+            <p className="text-sm text-muted-foreground font-medium pt-2">
+              {translate('confirmResetSystemQuestion')}
+            </p>
+          </div>
+        </AlertDialogDescription>
+      </AlertDialogHeader>
+      <AlertDialogFooter className="gap-2">
+        <AlertDialogCancel className="border-border text-foreground hover:bg-muted/40" disabled={isResettingSystem}>
+          {translate('cancel')}
+        </AlertDialogCancel>
+        <AlertDialogAction
+          className="bg-red-600 hover:bg-red-700 text-white font-semibold"
+          onClick={async () => {
+            setShowResetConfirmDialog(false);
+            await handleResetSystem();
+          }}
+          disabled={isResettingSystem}
+        >
+          <AlertTriangle className="w-4 h-4 mr-2" />
+          {translate('confirmReset')}
+        </AlertDialogAction>
+      </AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>
+
+  {/* Modal de progreso para Reiniciar Sistema */}
+  <Dialog open={showResetProgressModal} onOpenChange={(open) => !isResettingSystem && setShowResetProgressModal(open)}>
+    <DialogContent 
+      className="sm:max-w-md" 
+      onInteractOutside={(e) => e.preventDefault()}
+      onEscapeKeyDown={(e) => e.preventDefault()}
+      onPointerDownOutside={(e) => e.preventDefault()}
+    >
+      <DialogHeader>
+        <DialogTitle>{translate('resetSystemProgressTitle')}</DialogTitle>
+      </DialogHeader>
+      <div className="space-y-4">
+        <div className="text-sm text-muted-foreground flex justify-between">
+          <span>{translate('phase')}:</span>
+          <span className="font-medium">{resetSystemProgress.phase}</span>
+        </div>
+        <div>
+          <div className="flex justify-between text-xs mb-1">
+            <span>{resetSystemProgress.current}/{resetSystemProgress.total}</span>
+            <span>{Math.round((resetSystemProgress.current / resetSystemProgress.total) * 100)}%</span>
+          </div>
+          <Progress value={(resetSystemProgress.current / resetSystemProgress.total) * 100} />
+        </div>
+        {resetSystemProgress.current === resetSystemProgress.total && (
+          <div className="flex gap-2 justify-end">
+            <Button size="sm" onClick={() => setShowResetProgressModal(false)}>
+              {translate('close')}
+            </Button>
+          </div>
+        )}
+      </div>
+    </DialogContent>
+  </Dialog>
+
   </div>
 
       {/* Todos los Usuarios del Sistema (ubicado al final) */}

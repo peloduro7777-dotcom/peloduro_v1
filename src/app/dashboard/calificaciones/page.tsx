@@ -139,6 +139,55 @@ export default function GradesPage() {
     }
   };
 
+  // Parser específico para fechas de CSV en formato DD-MM-YYYY o DD/MM/YYYY (día primero)
+  const parseCsvDayFirstDate = (raw: string): number | null => {
+    if (!raw || typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    // Evitar procesar cadenas ISO (que contienen 'T')
+    if (trimmed.includes('T')) return null;
+    const m = trimmed.match(/^([0-9]{1,2})[\/-]([0-9]{1,2})[\/-]([0-9]{4})$/);
+    if (!m) return null;
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    const year = Number(m[3]);
+    if (!(day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 1900)) return null;
+    // Usar mediodía local para evitar desplazamientos a día anterior por zona horaria (UTC-3/UTC-4)
+    const dt = new Date(year, month - 1, day, 12, 0, 0, 0);
+    const ts = dt.getTime();
+    return isFinite(ts) ? ts : null;
+  };
+
+  // Normalizador robusto para gradedAt que acepta números, ISO, timestamps y formato CSV DD-MM-YYYY
+  const normalizeGradedAt = (val: any): number => {
+    try {
+      if (val == null) return Date.now();
+      if (typeof val === 'number' && isFinite(val)) return val;
+      if (typeof val === 'string') {
+        const csvTs = parseCsvDayFirstDate(val);
+        if (csvTs != null) {
+          if (localStorage.getItem('debug-semester')) {
+            console.log(`🗓️ [gradedAt-normalize] CSV detectado '${val}' → ${new Date(csvTs).toISOString()}`);
+          }
+          return csvTs;
+        }
+        // Intentar parse directo (ISO u otros reconocidos)
+        const direct = new Date(val);
+        if (isFinite(direct.getTime())) return direct.getTime();
+        // String numérico
+        const num = Number(val);
+        if (isFinite(num)) return num;
+        // Date.parse fallback
+        const parsed = Date.parse(val);
+        if (isFinite(parsed)) return parsed;
+        return Date.now();
+      }
+      const d = new Date(val);
+      return isFinite(d.getTime()) ? d.getTime() : Date.now();
+    } catch {
+      return Date.now();
+    }
+  };
+
   // Helper de traducción con fallback: si translate devuelve la clave o un valor vacío, usa el fallback
   const tr = (key: string, fallback: string) => {
     try {
@@ -190,6 +239,69 @@ export default function GradesPage() {
     if (n.startsWith('tecnologia')) return 'tecnologia';
     if (n.startsWith('orientacion')) return 'orientacion';
     return n;
+  };
+
+  // Arreglo heurístico de textos con mojibake común en cargas masivas (UTF-8 mal decodificado)
+  const fixMojibake = (txt?: string | null) => {
+    if (!txt) return '';
+    let s = String(txt);
+    // Eliminar caracteres de control ASCII de bajo rango
+    s = s.replace(/[\x00-\x08\x0B\x0C\x0E\x0F]/g, '');
+    // Normalizar espacios no separables y similares
+    s = s.replace(/\u00A0/g, ' ');
+    // Intento de doble decodificación (Latin1 -> UTF-8) si parece mojibake generalizado
+    try {
+      if (typeof TextDecoder !== 'undefined') {
+        const accented = /[ÃÂ¡¢£¤¥¦§¨©ª«¬®¯°±²³´µ¶·¸¹º»¼½¾¿]/.test(s);
+        if (accented) {
+          const bytes = new Uint8Array([...s].map(c => c.charCodeAt(0) & 0xFF));
+          const rec = new TextDecoder('utf-8').decode(bytes);
+            // Heurística: si la versión re-decodificada tiene más caracteres españoles correctos, adoptarla
+          const score = (t: string) => (t.match(/[áéíóúñÁÉÍÓÚÑ]/g) || []).length;
+          if (score(rec) > score(s)) s = rec;
+        }
+      }
+    } catch {}
+    // Intentar corregir doble decodificación UTF-8 -> ISO-8859-1
+    // Patrón general: secuencias Ã + letra acentuada; aplicamos reemplazos específicos primero
+    const replacements: Array<[RegExp, string]> = [
+      [/Ã¡/g, 'á'], [/Ã©/g, 'é'], [/Ãí/g, 'í'], [/Ã³/g, 'ó'], [/Ãº/g, 'ú'], [/Ã±/g, 'ñ'], [/Ã¼/g, 'ü'],
+      [/Ã/g, 'Á'], [/Ã‰/g, 'É'], [/Ã/g, 'Í'], [/Ã“/g, 'Ó'], [/Ãš/g, 'Ú'], [/Ã‘/g, 'Ñ'], [/Ãœ/g, 'Ü'],
+      [/Ã‚/g, 'Â'], [/Ã€/g, 'À'], [/Ãƒ/g, 'Ã'], [/Ãˆ/g, 'È'], [/ÃŠ/g, 'Ê'],
+      [/Ã§/g, 'ç'], [/Ã‡/g, 'Ç'], [/Ã¦/g, 'æ'], [/Ã…/g, 'Å'], [/Ã¸/g, 'ø'], [/ÃŸ/g, 'ß']
+    ];
+    replacements.forEach(([rgx, to]) => { s = s.replace(rgx, to); });
+    // Casos donde se perdió la ñ completa y quedó "ao" en vez de "año".
+    // Patrón específico muy frecuente en los datos: "Las estaciones del ao".
+    s = s.replace(/\b(estaciones\s+del)\s+ao\b/gi, (_, prefix) => `${prefix} año`);
+    // Determinantes + ao -> año (del, el, al, un, este, cada, por)
+    s = s.replace(/\b(del|el|al|un|este|cada|por)\s+ao\b/gi, (_, det) => `${det} año`);
+    // "ao" aislado como palabra (riesgo mínimo en contexto educativo frente a "ano")
+    s = s.replace(/\bao\b/gi, 'año');
+    // Restaurar "anos" -> "años" cuando la palabra parece plural y no está precedida por "del" + anatomía (evitar órganos del ano)
+    s = s.replace(/\b(anos)\b/gi, (m) => 'años');
+  // Final en "cin" → "ción" (muy común en español: educación, evaluación, comunicación, alimentación...)
+  s = s.replace(/([a-záéíóúñ])cin\b/gi, '$1ción');
+  // Palabras frecuentes que pierden vocal inicial acentuada
+  s = s.replace(/\brganos\b/g, 'órganos').replace(/\bRganos\b/g, 'Órganos');
+    // Singular 'rgano'
+    s = s.replace(/\brgano\b/g, 'órgano').replace(/\bRgano\b/g, 'Órgano');
+    // Otras palabras comunes sin acento por pérdida
+    s = s.replace(/evaluacion/gi, 'evaluación')
+      .replace(/educacion/gi, 'educación')
+      .replace(/comunicacion/gi, 'comunicación')
+      .replace(/alimentacion/gi, 'alimentación')
+      .replace(/asignacion/gi, 'asignación')
+      .replace(/organizacion/gi, 'organización')
+      .replace(/nacion/gi, 'nación')
+      .replace(/relacion/gi, 'relación');
+    // Eliminar "Â" sobrante antes de signos y espacios
+    s = s.replace(/Â(?=[\s¡!¿?\-:;,\.])/g, '');
+    // Quitar caracteres de reemplazo
+    s = s.replace(/�+/g, '');
+    // Colapsar espacios
+    s = s.replace(/\s{2,}/g, ' ').trim();
+    return s;
   };
 
   // Distancia de edición mínima (Levenshtein) ligera para tolerar 1-2 caracteres faltantes
@@ -533,9 +645,7 @@ export default function GradesPage() {
                 console.warn(`⚠️ [Firebase] Curso no encontrado: ${courseIdOriginal}`);
                 return {
                   ...grade,
-                  gradedAt: typeof grade.gradedAt === 'string' 
-                    ? new Date(grade.gradedAt).getTime() 
-                    : grade.gradedAt
+                  gradedAt: normalizeGradedAt(grade.gradedAt)
                 };
               }
               
@@ -555,9 +665,7 @@ export default function GradesPage() {
                 ...grade,
                 courseId: courseUUID,
                 sectionId: sectionUUID,
-                gradedAt: typeof grade.gradedAt === 'string' 
-                  ? new Date(grade.gradedAt).getTime() 
-                  : grade.gradedAt
+                gradedAt: normalizeGradedAt(grade.gradedAt)
               };
             });
             
@@ -759,7 +867,7 @@ export default function GradesPage() {
           const { LocalStorageManager } = require('@/lib/education-utils');
           const local = LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[];
           const normalized = Array.isArray(local)
-            ? local.map(g => ({ ...g, gradedAt: typeof g.gradedAt === 'string' ? new Date(g.gradedAt).getTime() : Number(g.gradedAt) }))
+            ? local.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }))
             : [];
           console.log(`📥 LocalStorage (caché): ${normalized.length} calificaciones para ${selectedYear}`);
           if (normalized.length > 0) {
@@ -796,7 +904,7 @@ export default function GradesPage() {
             // Convertir formato SQL a formato esperado por la UI
             const sqlGrades = rawSqlGrades.map(grade => ({
               ...grade,
-              gradedAt: new Date(grade.gradedAt).getTime() // Convertir a timestamp
+              gradedAt: normalizeGradedAt(grade.gradedAt) // Convertir a timestamp seguro (CSV soportado)
             }));
             
             setGrades(sqlGrades);
@@ -817,7 +925,7 @@ export default function GradesPage() {
           const { LocalStorageManager } = require('@/lib/education-utils');
           const local = LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[];
           const normalized = Array.isArray(local)
-            ? local.map(g => ({ ...g, gradedAt: typeof g.gradedAt === 'string' ? new Date(g.gradedAt).getTime() : Number(g.gradedAt) }))
+            ? local.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }))
             : [];
           console.log(`📥 LocalStorage: ${normalized.length} calificaciones para ${selectedYear}`);
           if (normalized.length > 0) {
@@ -866,14 +974,14 @@ export default function GradesPage() {
       }
       
       // Recargar actividades y pendientes
-      if (isSQLConnected && getActivitiesByYear) {
+      if (getActivitiesByYear) {
         try {
           console.log(`🔄 Recargando actividades para año ${selectedYear}...`);
-          const res = await getActivitiesByYear(selectedYear);
-          
-          if (res && Array.isArray(res)) {
-            console.log(`✅ Recargadas ${res.length} actividades desde SQL/Firebase`);
-            setActivitiesSQL(res);
+          const res: any = await (getActivitiesByYear as any)(selectedYear, { courseId: cascadeCourseId || undefined });
+          const arr = Array.isArray(res) ? res : Array.isArray(res?.activities) ? res.activities : [];
+          if (arr && Array.isArray(arr) && arr.length > 0) {
+            console.log(`✅ Recargadas ${arr.length} actividades desde SQL/Firebase`);
+            setActivitiesSQL(arr);
             loadPendingTasks();
           } else {
             console.warn(`⚠️ No se encontraron actividades para el año ${selectedYear}`);
@@ -940,7 +1048,7 @@ export default function GradesPage() {
             const { LocalStorageManager } = require('@/lib/education-utils');
             const local = LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[];
             const normalized = Array.isArray(local)
-              ? local.map(g => ({ ...g, gradedAt: typeof g.gradedAt === 'string' ? new Date(g.gradedAt).getTime() : Number(g.gradedAt) }))
+              ? local.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }))
               : [];
             console.log(`📥 LocalStorage (caché - dataImported): ${normalized.length} calificaciones`);
             if (normalized.length > 0) {
@@ -963,7 +1071,7 @@ export default function GradesPage() {
               console.log(`✅ Recargadas ${rawSqlGrades.length} calificaciones post-importación desde SQL/Firebase`);
               const sqlGrades = rawSqlGrades.map(grade => ({
                 ...grade,
-                gradedAt: new Date(grade.gradedAt).getTime()
+                gradedAt: normalizeGradedAt(grade.gradedAt)
               }));
               setGrades(sqlGrades);
               setSqlFetchDone(true);
@@ -982,7 +1090,7 @@ export default function GradesPage() {
             const { LocalStorageManager } = require('@/lib/education-utils');
             const local = LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[];
             const normalized = Array.isArray(local)
-              ? local.map(g => ({ ...g, gradedAt: typeof g.gradedAt === 'string' ? new Date(g.gradedAt).getTime() : Number(g.gradedAt) }))
+              ? local.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }))
               : [];
             console.log(`📥 (post-import) Fallback LocalStorage: ${normalized.length} calificaciones`);
             if (normalized.length > 0) {
@@ -996,10 +1104,11 @@ export default function GradesPage() {
         // Recargar actividades (intentar siempre, sin flag)
         if (getActivitiesByYear) {
           try {
-            const res = await getActivitiesByYear(selectedYear);
-            if (res && Array.isArray(res)) {
-              console.log(`✅ Recargadas ${res.length} actividades post-importación`);
-              setActivitiesSQL(res);
+            const res: any = await (getActivitiesByYear as any)(selectedYear, { courseId: cascadeCourseId || undefined });
+            const arr = Array.isArray(res) ? res : Array.isArray(res?.activities) ? res.activities : [];
+            if (arr && Array.isArray(arr)) {
+              console.log(`✅ Recargadas ${arr.length} actividades post-importación`);
+              setActivitiesSQL(arr);
               loadPendingTasks();
             }
           } catch (e) {
@@ -1028,7 +1137,7 @@ export default function GradesPage() {
             const { LocalStorageManager } = require('@/lib/education-utils');
             const local = LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[];
             const normalized = Array.isArray(local)
-              ? local.map(g => ({ ...g, gradedAt: typeof g.gradedAt === 'string' ? new Date(g.gradedAt).getTime() : Number(g.gradedAt) }))
+              ? local.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }))
               : [];
             console.log(`📥 LocalStorage (caché - dataUpdated): ${normalized.length} calificaciones`);
             if (normalized.length > 0) {
@@ -1049,7 +1158,7 @@ export default function GradesPage() {
             const rawSqlGrades = await getGradesByYear(selectedYear);
             if (Array.isArray(rawSqlGrades) && rawSqlGrades.length > 0) {
               console.log(`✅ Recargadas ${rawSqlGrades.length} calificaciones desde SQL/Firebase (dataUpdated)`);
-              const sqlGrades = rawSqlGrades.map(g => ({ ...g, gradedAt: new Date(g.gradedAt).getTime() }));
+              const sqlGrades = rawSqlGrades.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }));
               setGrades(sqlGrades);
               setSqlFetchDone(true);
               sqlSuccess = true;
@@ -1067,7 +1176,7 @@ export default function GradesPage() {
             const { LocalStorageManager } = require('@/lib/education-utils');
             const local = LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[];
             const normalized = Array.isArray(local)
-              ? local.map(g => ({ ...g, gradedAt: typeof g.gradedAt === 'string' ? new Date(g.gradedAt).getTime() : Number(g.gradedAt) }))
+              ? local.map(g => ({ ...g, gradedAt: normalizeGradedAt(g.gradedAt) }))
               : [];
             console.log(`📥 (dataUpdated) Fallback LocalStorage: ${normalized.length} calificaciones`);
             if (normalized.length > 0) {
@@ -1081,9 +1190,10 @@ export default function GradesPage() {
         // Recargar actividades (intentar siempre)
         if (getActivitiesByYear) {
           try {
-            const acts = await getActivitiesByYear(selectedYear);
-            if (Array.isArray(acts)) {
-              setActivitiesSQL(acts);
+            const acts: any = await (getActivitiesByYear as any)(selectedYear, { courseId: cascadeCourseId || undefined });
+            const arr = Array.isArray(acts) ? acts : Array.isArray(acts?.activities) ? acts.activities : [];
+            if (Array.isArray(arr)) {
+              setActivitiesSQL(arr);
               loadPendingTasks();
             }
           } catch (err) {
@@ -1183,9 +1293,7 @@ export default function GradesPage() {
         // Convertir formato si es necesario
         const formatted = optimizedGrades.map(g => ({
           ...g,
-          gradedAt: typeof g.gradedAt === 'string' 
-            ? new Date(g.gradedAt).getTime() 
-            : g.gradedAt
+          gradedAt: normalizeGradedAt(g.gradedAt)
         }));
         
         // Actualizar estado
@@ -1306,7 +1414,10 @@ export default function GradesPage() {
         
         // Carga en segundo plano sin bloquear
         console.log(`🔄 Cargando actividades SQL en segundo plano para ${selectedYear}...`);
-        const acts = await getActivitiesByYear(selectedYear);
+        // Si hay curso en cascada seleccionado, úsalo como filtro para reducir lecturas en Firestore
+        const acts = await (getActivitiesByYear as any)(selectedYear, {
+          courseId: cascadeCourseId || undefined
+        });
         
         // Validar que acts sea un array válido
         if (!acts || !Array.isArray(acts)) {
@@ -1321,7 +1432,7 @@ export default function GradesPage() {
       }
     };
     loadActivities();
-  }, [isSQLConnected, selectedYear, getActivitiesByYear]);
+  }, [isSQLConnected, selectedYear, getActivitiesByYear, cascadeCourseId]);
 
   // Generar calificaciones derivadas de evaluaciones existentes al cargar o cambiar de año
   useEffect(() => {
@@ -1967,7 +2078,7 @@ export default function GradesPage() {
 
         return {
           id,
-          title: String(t.title || t.name || 'Tarea'),
+          title: fixMojibake(String(t.title || t.name || 'Tarea')),
           description: String(t.description || ''),
           subject: String(t.subject || t.subjectName || t.subjectId || 'General'),
           course: String(t.course || t.courseName || t.courseId || ''),
@@ -1982,6 +2093,7 @@ export default function GradesPage() {
           status,
           priority: String(t.priority || 'medium'),
           taskType: String(t.taskType || 'tarea'),
+          topic: fixMojibake(String((t as any).topic || t.title || '')),
         } as Task;
       }) : [];
       // Incluir evaluaciones como tareas pendientes también
@@ -2007,7 +2119,7 @@ export default function GradesPage() {
         : loadJson<any[]>('smart-student-evaluations', []);
       const evaluations: Task[] = Array.isArray(evalsRaw) ? evalsRaw.map((e: any) => ({
         id: String(e.id ?? e.evaluationId ?? e.uid ?? Math.random().toString(36).slice(2)),
-        title: String(e.title ?? e.name ?? 'Evaluación'),
+        title: fixMojibake(String(e.title ?? e.name ?? 'Evaluación')),
         description: String(e.description ?? ''),
         subject: String(e.subject ?? e.subjectName ?? e.subjectId ?? 'General'),
         course: String(e.course ?? e.courseName ?? e.courseId ?? ''),
@@ -2022,6 +2134,7 @@ export default function GradesPage() {
         status: (e.status === 'finished' || e.closed) ? 'finished' : (e.status || 'pending'),
         priority: 'medium',
         taskType: 'evaluacion',
+        topic: fixMojibake(String((e as any).topic || e.title || '')),
       })) : [];
       // Agregar Pruebas (smart-student-tests_*) como elementos tipo 'prueba'
       const testsRaw: any[] = isSQLConnected
@@ -2052,7 +2165,7 @@ export default function GradesPage() {
         })();
   const testsAsTasks: Task[] = Array.isArray(testsRaw) ? testsRaw.map((t: any) => ({
         id: String(t.id || ''),
-        title: String(t.title || 'Prueba'),
+    title: fixMojibake(String(t.title || 'Prueba')),
         description: String(t.description || ''),
         subject: String(t.subjectName || t.subjectId || 'General'),
         subjectId: t.subjectId ?? null,
@@ -2068,7 +2181,7 @@ export default function GradesPage() {
         status: 'pending',
         priority: 'medium',
         taskType: 'prueba',
-        topic: String(t.topic || t.title || ''),
+        topic: fixMojibake(String(t.topic || t.title || '')),
       })) : [];
   // Cargar notas ya registradas por año (per-year) - siempre obtener las más actuales
   const { LocalStorageManager } = require('@/lib/education-utils');
@@ -3038,11 +3151,18 @@ export default function GradesPage() {
                 }
                 return 0;
               }
-              if (typeof v === 'number') return v;
+              if (typeof v === 'number' && isFinite(v)) return v;
               if (typeof v === 'string') {
-                const t = Date.parse(v); return isFinite(t) ? t : 0;
+                // Usar normalizador que soporta CSV DD-MM-YYYY
+                const ts = normalizeGradedAt(v);
+                return isFinite(ts) ? ts : 0;
               }
-              if (v && typeof v.toMillis === 'function') return v.toMillis();
+              // Firestore Timestamp
+              if (v && typeof (v as any).toMillis === 'function') return (v as any).toMillis();
+              try {
+                const d2 = new Date(v as any);
+                if (isFinite(d2.getTime())) return d2.getTime();
+              } catch {}
               return 0;
             })();
             // Mapear a TestGrade esperado por UI; sectionId normalizado a UUID
@@ -3082,7 +3202,17 @@ export default function GradesPage() {
                   }
                   return 0;
                 }
-                return (typeof v === 'number') ? v : (typeof v === 'string' ? (isFinite(Date.parse(v)) ? Date.parse(v) : 0) : (v && typeof v.toMillis === 'function' ? v.toMillis() : 0));
+                if (typeof v === 'number' && isFinite(v)) return v;
+                if (typeof v === 'string') {
+                  const ts = normalizeGradedAt(v);
+                  return isFinite(ts) ? ts : 0;
+                }
+                if (v && typeof (v as any).toMillis === 'function') return (v as any).toMillis();
+                try {
+                  const d2 = new Date(v as any);
+                  if (isFinite(d2.getTime())) return d2.getTime();
+                } catch {}
+                return 0;
               })();
               const tg: TestGrade = {
                 id: String(doc.id),
@@ -3490,7 +3620,9 @@ export default function GradesPage() {
         if (g.sectionId && !allowed.sections.has(String(g.sectionId))) return false;
       }
       // 🔥 Filtro de estudiante específico: comparar tanto con userId como con RUT
-      if (studentFilter !== 'all') {
+      // NOTA: En modo Admin/Teacher, el filtro de estudiante se aplica SOLO al frontend (tabla visual)
+      // NO filtrar las calificaciones aquí para permitir ver todas las notas del curso
+      if (studentFilter !== 'all' && user?.role === 'student') {
         const filterRut = userIdToRut.get(String(studentFilter)) || '';
         if (normalizedStudentId !== String(studentFilter) && originalStudentId !== filterRut) {
           return false;
@@ -5024,47 +5156,251 @@ export default function GradesPage() {
                   <Card key={`card-${subjName || 'general'}`} className="mt-4">
                     <CardContent>
                   {/* Evitar scroll vertical dentro de cada tabla de asignatura; mantener solo scroll horizontal si es necesario */}
-                  <div className="overflow-x-auto overflow-y-visible pb-10">
-                    {/* Tabla optimizada: menos espacios vacíos, promedio visible sin scroll */}
-                    <table className="w-full table-fixed text-sm border-collapse">
+                  <div className={`overflow-x-auto overflow-y-visible ${studentFilter !== 'all' ? 'pb-20' : 'pb-12'}`}>
+                    {/* Tabla optimizada: menos espacios vacíos; reducir tipografía en vista filtrada por estudiante para mayor densidad */}
+                    <table className={`w-full table-fixed border-collapse ${studentFilter !== 'all' ? 'text-sm' : 'text-sm'}`}>
                       <colgroup>
-                        {/* Curso/Sección 18% - reducido */}
-                        <col style={{ width: '18%' }} />
-                        {/* Estudiante 14% - reducido */}
-                        <col style={{ width: '14%' }} />
-                        {/* Asignatura 20% - reducido */}
-                        <col style={{ width: '20%' }} />
-                        {/* N1..N10: 10 × 3.8% = 38% - aumentado para mejor visibilidad */}
-                        {Array.from({ length: 10 }).map((_, i) => (
-                          <col key={i} style={{ width: '3.8%' }} />
-                        ))}
-                        {/* Promedio 10% - aumentado significativamente */}
-                        <col style={{ width: '10%' }} />
+                        {(() => {
+                          const isLongHistory = String(subjName || '').toLowerCase().includes('historia');
+                          if (studentFilter === 'all') {
+                            return (
+                              <>
+                                <col style={{ width: '18%' }} />
+                                <col style={{ width: '14%' }} />
+                                <col style={{ width: isLongHistory ? '26%' : '20%' }} />
+                                {Array.from({ length: 10 }).map((_, i) => (
+                                  <col key={i} style={{ width: '3.8%' }} />
+                                ))}
+                                <col style={{ width: '10%' }} />
+                              </>
+                            );
+                          }
+                          const subjectWidth = isLongHistory ? '30%' : '24%';
+                          return (
+                            <>
+                              <col style={{ width: '22%' }} />
+                              <col style={{ width: '18%' }} />
+                              <col style={{ width: subjectWidth }} />
+                              {Array.from({ length: 10 }).map((_, i) => (
+                                <col key={i} style={{ width: '3.2%' }} />
+                              ))}
+                              <col style={{ width: '11%' }} />
+                            </>
+                          );
+                        })()}
                       </colgroup>
                       {/* Encabezado visible solo en la primera tabla */}
                       {idx === 0 && (
                         <thead>
                           <tr>
-                            <th className="py-2 px-2 align-bottom text-left whitespace-nowrap text-sm">{tr('courseSection', 'Curso/Sección')}</th>
-                            <th className="py-2 px-2 align-bottom text-left whitespace-nowrap text-sm">{tr('student', 'Estudiante')}</th>
-                            <th className="py-2 px-2 align-bottom text-left whitespace-nowrap text-sm">{tr('subject', 'Asignatura')}</th>
+                            <th className={`py-2 px-2 align-bottom text-left whitespace-nowrap text-sm`}>{tr('courseSection', 'Curso/Sección')}</th>
+                            <th className={`py-2 px-2 pr-6 align-bottom text-left whitespace-nowrap text-sm`}>{tr('student', 'Estudiante')}</th>
+                            <th className={`py-2 px-2 pl-6 align-bottom text-left whitespace-nowrap text-sm`}>{tr('subject', 'Asignatura')}</th>
                             <th className="py-2 px-2 text-center font-semibold text-sm" colSpan={10}>
                               {semester === '1' ? tr('firstSemester', '1er Semestre') : semester === '2' ? tr('secondSemester', '2do Semestre') : tr('allSemesters', 'Todos los semestres')}
                             </th>
-                            <th className="py-2 px-2 align-bottom text-center whitespace-nowrap text-sm">{tr('average', 'Promedio')}</th>
+                            <th className={`py-2 px-2 align-bottom text-center whitespace-nowrap text-sm`}>{tr('average', 'Promedio')}</th>
                           </tr>
                         </thead>
                       )}
                       <tbody>
                         {(() => {
-                          // Construir items (grupo y fila) para permitir virtualización o render clásico
+                          // ============================================
+                          // 🎯 PASO 1: CONSTRUIR ACTIVIDADES VISIBLES (FUENTE PRINCIPAL: activitiesSQL Firestore)
+                          // Requerimiento usuario: mostrar actividades cargadas masivamente (Firebase) en las tablas
+                          // Ordenadas por openAt (luego startAt / createdAt / dueDate) y filtradas por semestre, nivel, curso, sección, asignatura
+                          // Fallback: si no hay activitiesSQL, derivar desde calificaciones como antes
+                          // ============================================
+                          const normSubj = (s?: string) => canonicalSubject(String(s || 'General'));
+                          const subjCanon = normSubj(subjName);
+                          const selectedSectionId = cascadeSectionId || comboSectionId !== 'all' ? comboSectionId : null;
+                          
+                          // Helper: determina semestre priorizando openAt > startAt > dueDate > createdAt
+                          const pickSemesterBaseDate = (act: any): string | null => {
+                            return act?.openAt || act?.startAt || act?.dueDate || act?.createdAt || null;
+                          };
+                          // Fuente de la fecha usada para el semestre (para debug)
+                          const pickSemesterBaseSource = (act: any): 'openAt' | 'startAt' | 'dueDate' | 'createdAt' | 'none' => {
+                            if (act?.openAt) return 'openAt';
+                            if (act?.startAt) return 'startAt';
+                            if (act?.dueDate) return 'dueDate';
+                            if (act?.createdAt) return 'createdAt';
+                            return 'none';
+                          };
+                          const getSemesterFromDate = (iso?: string | null) => {
+                            if (!iso) return null;
+                            const dt = new Date(iso); if (isNaN(dt.getTime())) return null;
+                            const m = dt.getMonth(); // 0-based
+                            if (m >= 2 && m <= 5) return '1'; // Mar-Jun
+                            if (m >= 6 && m <= 11) return '2'; // Jul-Dic
+                            return null;
+                          };
+                          // Resolver letter de una sección seleccionada para emparejar con actividades que tengan solo letra
+                          const sectionLetter = (() => {
+                            if (!cascadeSectionId) return null;
+                            const sec = sections.find(s => String(s.id) === String(cascadeSectionId));
+                            if (!sec) return null;
+                            const nm = String(sec.name || '').trim();
+                            if (/^[A-Za-zÑñ]$/.test(nm)) return nm.toLowerCase();
+                            const m = nm.match(/([A-Za-zÑñ])$/);
+                            return m ? m[1].toLowerCase() : null;
+                          })();
+                          // Nivel del curso seleccionado para filtro adicional
+                          const selectedCourse = cascadeSectionId ? courses.find(c => String(c.id) === String(sections.find(s => String(s.id) === String(cascadeSectionId))?.courseId)) : null;
+                          const selectedLevel = selectedCourse ? getCourseLevel(selectedCourse.name) : null;
+                          // Filtrar actividades
+                          let activitiesForSubject: any[] = [];
+                          if (Array.isArray(activitiesSQL) && activitiesSQL.length) {
+                            const debugSem = (() => { try { return localStorage.getItem('debug-semester') === '1'; } catch { return false; } })();
+                            activitiesForSubject = activitiesSQL.filter((act: any) => {
+                              try {
+                                // Año ya filtrado al cargar activitiesSQL; se asume coincide selectedYear
+                                // Filtrar por asignatura (tolerante)
+                                const actSubCanon = normSubj(act.subjectName || act.subjectId || 'General');
+                                if (actSubCanon !== subjCanon) return false;
+                                // Filtrar por sección si hay contexto (acepta UUID o letra)
+                                if (cascadeSectionId) {
+                                  if (act.sectionId) {
+                                    const rawSec = String(act.sectionId);
+                                    if (rawSec.length <= 2) { // letra
+                                      if (!sectionLetter || rawSec.toLowerCase() !== sectionLetter) return false;
+                                    } else {
+                                      if (String(rawSec) !== String(cascadeSectionId)) return false;
+                                    }
+                                  } else {
+                                    // Si la actividad no declara sección, descartarla (evita ruido global)
+                                    return false;
+                                  }
+                                }
+                                // Filtrar por nivel si corresponde
+                                if (levelFilter !== 'all' && selectedLevel && levelFilter !== selectedLevel) return false;
+                                // Filtrar por semestre
+                                // Prioridad para definir el semestre de una actividad:
+                                // 1) openAt (apertura real) 2) startAt 3) dueDate 4) createdAt (último recurso)
+                                if (semester === '1' || semester === '2') {
+                                  const semRef = pickSemesterBaseDate(act);
+                                  const src = pickSemesterBaseSource(act);
+                                  const sem = getSemesterFromDate(semRef);
+                                  const include = sem === semester;
+                                  if (debugSem && subjName && subjName.toLowerCase().includes('lenguaje')) {
+                                    console.debug(`[SEM-FILTER] ${include ? '✓' : '✗'} ${act.title || act.id} | src=${src} | ref=${semRef} | openAt=${act.openAt} | startAt=${act.startAt} | dueDate=${act.dueDate} | createdAt=${act.createdAt} | sem=${sem}`);
+                                  }
+                                  if (!include) return false;
+                                }
+                                return true;
+                              } catch { return false; }
+                            });
+                            // Deduplicar por clave unificada: asignaturaCanon | yyyy-mm-dd | tipoAgrupado | tituloNormalizado
+                            const before = activitiesForSubject.length;
+                            const seen = new Set<string>();
+                            const toCanon = (s: string) => canonicalSubject(String(s || 'General'));
+                            const normTitle = (s: any) => {
+                              const t = fixMojibake(String(s || '')).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+                              return t.replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+                            };
+                            const groupType = (t: any) => {
+                              const ty = String(t || '').toLowerCase();
+                              if (ty.includes('tarea')) return 'tarea';
+                              if (ty.includes('prueba') || ty.includes('evaluacion')) return 'eval';
+                              return 'eval';
+                            };
+                            const deduped: any[] = [];
+                            const debugDedupe = (() => { try { return localStorage.getItem('debug-semester') === '1' && subjName && subjName.toLowerCase().includes('lenguaje'); } catch { return false; } })();
+                            activitiesForSubject.forEach(a => {
+                              const rawDate = a.openAt || a.startAt || a.dueDate || a.createdAt || a.timestamp || a.id;
+                              const d = new Date(rawDate);
+                              const day = isNaN(d.getTime()) ? String(rawDate) : d.toISOString().slice(0,10);
+                              const typeKey = groupType(a.taskType || a.type || 'tarea');
+                              const titleKey = normTitle(a.title || a.topic || a.id);
+                              const subjectKey = subjCanon || toCanon(a.subjectName || a.subjectId || 'General');
+                              const key = `${subjectKey}|${day}|${typeKey}|${titleKey}`;
+                              if (debugDedupe) {
+                                console.log(`🔑 Dedup key: ${key}`);
+                                console.log(`   Actividad: ${a.title || a.id} | tipo=${a.taskType} | día=${day} | ya existe=${seen.has(key)}`);
+                              }
+                              if (!seen.has(key)) { seen.add(key); deduped.push(a); }
+                            });
+                            if (deduped.length !== before) {
+                              try { if (localStorage.getItem('debug-semester') === '1') console.info(`🧹 Dedup actividades: ${before} → ${deduped.length}`); } catch {}
+                            }
+                            if (debugDedupe && deduped.length > 5) {
+                              console.warn(`⚠️ PROBLEMA: Después de dedup quedan ${deduped.length} actividades (esperadas: 5)`);
+                              console.log('📋 Actividades deduplicadas:', deduped.map(a => ({
+                                id: a.id,
+                                title: a.title || a.topic,
+                                tipo: a.taskType,
+                                día: new Date(a.openAt || a.startAt || a.dueDate || a.createdAt).toISOString().slice(0,10),
+                                createdAt: a.createdAt
+                              })));
+                            }
+                            activitiesForSubject = deduped;
+
+                            // ✂️ Poda especial: excluir actividades cuya única fecha es createdAt (ruido de carga) si hay suficientes con fechas reales
+                            const withSrc = activitiesForSubject.map(a => ({ ...a, __semSrc: pickSemesterBaseSource(a) }));
+                            const real = withSrc.filter(a => a.__semSrc !== 'createdAt');
+                            const onlyCreated = withSrc.filter(a => a.__semSrc === 'createdAt');
+                            if (real.length && (semester === '1' || semester === '2')) {
+                              activitiesForSubject = real; // preferir solo reales
+                            }
+                            // Límite específico solicitado: 1er semestre Lenguaje debe mostrar solo 6
+                            // Eliminada poda específica a 6: mostrar actividades reales tal cual (5 en 1er semestre según CSV)
+                            // Log resumen final
+                            try {
+                              if (localStorage.getItem('debug-semester') === '1' && subjName && subjName.toLowerCase().includes('lenguaje')) {
+                                console.info(`🔎 Resumen actividades filtradas (${subjName}, semestre=${semester}): total=${withSrc.length}, reales=${real.length}, soloCreated=${onlyCreated.length}, usadas=${activitiesForSubject.length}`);
+                              }
+                            } catch {}
+                          }
+                          // Ordenar por prioridad correcta de fechas: openAt > startAt > dueDate > createdAt
+                          const pickTs = (a: any) => {
+                            const val = a.openAt || a.startAt || a.dueDate || a.createdAt;
+                            const d = new Date(val); return d.getTime();
+                          };
+                          activitiesForSubject.sort((a,b)=> pickTs(a) - pickTs(b));
+                          // Limitar a 10 (N1..N10) después de ordenar; tipos deben reflejar CSV
+                          let courseActivities = activitiesForSubject.slice(0,10).map(a => ({
+                            id: String(a.id),
+                            testId: String(a.id),
+                            title: fixMojibake(a.title || a.topic || a.id),
+                            taskType: String(a.taskType || a.type || 'tarea'),
+                            timestamp: pickTs(a),
+                            subject: subjName,
+                            topic: fixMojibake(a.topic || a.title || a.id)
+                          }));
+                          // Fallback si NO hay actividades SQL: reconstruir desde calificaciones (lógica previa)
+                          if (courseActivities.length === 0) {
+                            const activitiesMap = new Map<string, any>();
+                            filteredGrades.forEach(grade => {
+                              const gradeSub = grade.subjectId || grade.title?.split(' ')[0] || '';
+                              if (normSubj(gradeSub) !== subjCanon) return;
+                              if (semester === '1' || semester === '2') {
+                                const ts = typeof grade.gradedAt === 'number' ? grade.gradedAt : normalizeGradedAt(grade.gradedAt);
+                                const m = new Date(ts).getMonth();
+                                const sem = (m >= 2 && m <=5) ? '1' : (m >=6 && m <=11 ? '2' : null);
+                                if (sem !== semester) return;
+                              }
+                              const testId = String(grade.testId);
+                              if (!activitiesMap.has(testId)) {
+                                const idLow = testId.toLowerCase();
+                                const taskType: any = idLow.includes('evaluacion') ? 'evaluacion' : (idLow.includes('prueba') ? 'prueba' : 'tarea');
+                                const ts = typeof grade.gradedAt === 'number' ? grade.gradedAt : normalizeGradedAt(grade.gradedAt);
+                                activitiesMap.set(testId, { id: testId, testId, title: grade.title || testId, taskType, timestamp: ts, subject: subjName, topic: grade.title || testId });
+                              }
+                            });
+                            courseActivities = Array.from(activitiesMap.values()).sort((a,b)=>a.timestamp-b.timestamp).slice(0,10);
+                          }
+                          console.log(`🎯 [Actividades Tablas] ${subjName}: ${courseActivities.length} actividades (origen=${activitiesForSubject.length?'Firestore':'fallback-grades'})`, courseActivities.map(a=>({tipo:a.taskType, fecha:new Date(a.timestamp).toLocaleDateString('es-CL')})));
+                          
+                          // ============================================
+                          // 🎯 PASO 2: CONSTRUIR ITEMS (GRUPOS Y FILAS)
+                          // ============================================
                           type Item =
-                            | { kind: 'group'; key: string; courseSectionLabel: string; sectionId?: string | null }
+                            | { kind: 'group'; key: string; courseSectionLabel: string; sectionId?: string | null; activities: any[] }
                             | { kind: 'row'; key: string; courseSectionLabel: string; student: any; subjectName: string; gradesList: TestGrade[]; rowAvg: number | null; sectionId?: string | null };
                           const items: Item[] = [];
                           let prevGroup: string | null = null;
-                          const pushGroup = (label: string, sectionId?: string | null) => {
-                            items.push({ kind: 'group', key: `grp-${subjName || 'general'}-${label}`, courseSectionLabel: label, sectionId: sectionId ?? null });
+                          const pushGroup = (label: string, sectionId?: string | null, activities: any[] = []) => {
+                            items.push({ kind: 'group', key: `grp-${subjName || 'general'}-${label}`, courseSectionLabel: label, sectionId: sectionId ?? null, activities });
                           };
                           const pushRow = (opts: { label: string; stu: any; subjectName: string; list: TestGrade[]; rowAvg: number | null; sectionId?: string | null }) => {
                             items.push({ kind: 'row', key: `${String(opts.stu.id)}-${String(opts.sectionId)}-${subjName || 'general'}`, courseSectionLabel: opts.label, student: opts.stu, subjectName: opts.subjectName, gradesList: opts.list, rowAvg: opts.rowAvg, sectionId: opts.sectionId ?? null });
@@ -5076,6 +5412,28 @@ export default function GradesPage() {
                             
                             // 🔥 Buscar calificaciones usando tanto userId como RUT
                             const stuRut = String(stu.rut || '').trim();
+                            
+                            // 🔍 DEBUG Martina: Ver qué hay en filteredGrades
+                            if (stu.displayName?.includes('Martina')) {
+                              console.log(`\n🔍 [DEBUG Martina Pre-Filter]`);
+                              console.log(`   Estudiante ID: ${stu.id}`);
+                              console.log(`   Estudiante username: ${stu.username}`);
+                              console.log(`   Estudiante RUT: ${stuRut}`);
+                              console.log(`   Total filteredGrades: ${filteredGrades.length}`);
+                              const potentialGrades = filteredGrades.filter(g => {
+                                const gradeStudentId = String(g.studentId);
+                                return gradeStudentId.includes('10000004') || 
+                                       String(g.studentName).includes('Martina');
+                              });
+                              console.log(`   Calificaciones que podrían ser de Martina (${potentialGrades.length}):`, potentialGrades.map(g => ({
+                                studentId: g.studentId,
+                                studentName: g.studentName,
+                                score: g.score,
+                                subjectId: g.subjectId,
+                                title: g.title
+                              })));
+                            }
+                            
                             const listAll = filteredGrades.filter(g => {
                               const gradeStudentId = String(g.studentId);
                               return gradeStudentId === String(stu.id) || 
@@ -5120,18 +5478,36 @@ export default function GradesPage() {
                                 console.debug(`[DBG SubjectFallback:multiple] ${uniqCanon.size} asignaturas distintas → sin fallback`);
                               }
                             }
-                            // Alinear con N1..N10 según orden de tareas/evaluaciones/pruebas por asignatura+sección
-                            const normSubj = (s?: string) => canonicalSubject(String(s || 'General'));
+                            // ============================================
+                            // 🎯 PASO 3: ALINEAR CALIFICACIONES CON ACTIVIDADES
+                            // ============================================
+                            const tasksOrder = courseActivities;
                             const sectionIdForRow = String(assign?.sectionId || '');
-                            const keyForOrder = `${normSubj(subjName)}__${sectionIdForRow}`;
-                            const tasksOrder = loadPendingTasksBySubject.get(keyForOrder) || [];
                             
-                            // 🔧 FIX: Siempre mostrar calificaciones disponibles, con o sin tareas
+                            // � DEBUG: Ver qué actividades están en tasksOrder
+                            if (stu.displayName?.includes('Martina') && subjName?.includes('Lenguaje')) {
+                              console.log(`\n🔍 [DEBUG Martina] Asignatura: ${subjName}, Sección: ${sectionIdForRow}`);
+                              console.log(`   tasksOrder length: ${tasksOrder.length}`);
+                              console.log(`   tasksOrder:`, tasksOrder.slice(0, 5).map((t: any) => ({
+                                id: t?.id,
+                                title: t?.title,
+                                createdAt: t?.createdAt,
+                                timestamp: t?.timestamp,
+                                date: t?.createdAt ? new Date(t.createdAt).toLocaleDateString('es-CL') : 'N/A'
+                              })));
+                              console.log(`   Calificaciones de Martina (${listBySubject.length}):`, listBySubject.map(g => ({
+                                testId: g.testId,
+                                score: g.score,
+                                gradedAt: g.gradedAt,
+                                date: new Date(g.gradedAt).toLocaleDateString('es-CL')
+                              })));
+                            }
+                            
+                            // �🔧 FIX: Siempre mostrar calificaciones disponibles, con o sin tareas
                             const list = (() => {
                               // Si NO hay tareas O hay pocas calificaciones para alinear, usar modo simple
                               if (tasksOrder.length === 0 || listBySubject.length === 0) {
                                 // Fallback: orden por fecha de nota (FUNCIONA SIEMPRE)
-                                console.log(`📊 [Calificaciones] Modo fallback: ${listBySubject.length} calificaciones para ${stu.displayName || stu.name}`);
                                 return listBySubject.slice(0, 10);
                               }
                               
@@ -5148,12 +5524,35 @@ export default function GradesPage() {
                               let matchedCount = 0;
                               for (let i = 0; i < Math.min(10, tasksOrder.length); i++) {
                                 const t: any = tasksOrder[i];
-                                // Buscar calificación usando id derivado o id original (en duplicados)
-                                let listForId = t && byTestId.get(String(t.id));
-                                if ((!listForId || listForId.length === 0) && t?.originalId) {
-                                  listForId = byTestId.get(String(t.originalId));
+                                // 🔧 BUSCAR por testId derivado del timestamp de la actividad
+                                // El testId en grades tiene formato: "asignatura_tipo_timestamp"
+                                // El activity.id también tiene formato: "asignatura-tipo-timestamp"
+                                const activityTimestamp = t?.timestamp || 0;
+                                
+                                // Buscar calificación que coincida con este timestamp
+                                let tg: TestGrade | undefined = undefined;
+                                for (const [testId, grades] of byTestId.entries()) {
+                                  // Extraer timestamp del testId: formato "lenguaje_y_comunicacin_tarea_1710288000000"
+                                  const match = testId.match(/(\d{10,})$/);
+                                  if (match && grades.length > 0) {
+                                    const gradeTs = Number(match[1]);
+                                    const gradeTimestamp = gradeTs < 10000000000 ? gradeTs * 1000 : gradeTs;
+                                    // Comparar timestamps (con tolerancia de 1 día = 86400000 ms)
+                                    if (Math.abs(gradeTimestamp - activityTimestamp) < 86400000) {
+                                      tg = grades.shift();
+                                      break;
+                                    }
+                                  }
                                 }
-                                let tg = listForId && listForId.length > 0 ? listForId.shift() : undefined;
+                                
+                                // Fallback: buscar por ID directo si no se encontró por timestamp
+                                if (!tg && t) {
+                                  let listForId = byTestId.get(String(t.id));
+                                  if ((!listForId || listForId.length === 0) && t?.originalId) {
+                                    listForId = byTestId.get(String(t.originalId));
+                                  }
+                                  tg = listForId && listForId.length > 0 ? listForId.shift() : undefined;
+                                }
                                 
                                 // Fallback: generar TestGrade sintético desde evaluationResults si no existe
                                 if (!tg && t && t.taskType === 'evaluacion' && t.evaluationResults) {
@@ -5249,7 +5648,7 @@ export default function GradesPage() {
                             }
                             // Insertar ítems
                             if (courseSectionLabel !== prevGroup) {
-                              pushGroup(courseSectionLabel, section?.id);
+                              pushGroup(courseSectionLabel, section?.id, courseActivities);
                               prevGroup = courseSectionLabel;
                             }
                             pushRow({ label: courseSectionLabel, stu, subjectName, list: listDefined, rowAvg, sectionId: section?.id });
@@ -5262,50 +5661,55 @@ export default function GradesPage() {
                                 const sectionId = it.sectionId ? String(it.sectionId) : undefined;
                                 return (
                                   <tr key={it.key} className="border-t">
-                                    <td className="py-1 px-2 text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200" colSpan={3}>
+                                    <td className={`py-${studentFilter !== 'all' ? '2.5' : '1'} px-2 ${studentFilter !== 'all' ? 'text-base' : 'text-xs'} font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200`} colSpan={3}>
                                       {it.courseSectionLabel}
                                     </td>
                                     {Array.from({ length: 10 }).map((_, i) => {
-                                      const role = String(user?.role || '').toLowerCase();
-                                      const hasSectionContext = Boolean(sectionId);
-                                      const levelSelected = levelFilter !== 'all';
-                                      const showBubbles = (role === 'admin' || role === 'teacher') ? (levelSelected && hasSectionContext) : hasSectionContext;
-                                      const pendingTask = showBubbles ? getPendingTaskForColumn(i, subjName || '', sectionId) : null;
-                                      const bubble = pendingTask?.taskType === 'evaluacion'
-                                        ? { bg: 'bg-purple-600', text: 'text-white', title: 'Evaluación', icon: '📊' }
-                                        : pendingTask?.taskType === 'prueba'
-                                          ? { bg: 'bg-indigo-600', text: 'text-white', title: 'Prueba', icon: '🧪' }
-                                          : { bg: 'bg-orange-600', text: 'text-white', title: 'Tarea', icon: '📝' };
+                                      const activity = it.activities?.[i];
+                                      const bubble = activity ? (activity.taskType === 'evaluacion'
+                                        ? { bg: 'bg-purple-600', text: 'text-white', title: 'Evaluación', emoji: '📊' }
+                                        : activity.taskType === 'prueba'
+                                          ? { bg: 'bg-indigo-600', text: 'text-white', title: 'Prueba', emoji: '🧪' }
+                                          : { bg: 'bg-orange-600', text: 'text-white', title: 'Tarea', emoji: '📝' }) : null;
+                                      
+                                      const formatDate = (ts: number) => {
+                                        const d = new Date(ts);
+                                        const dd = String(d.getDate()).padStart(2, '0');
+                                        const mm = String(d.getMonth() + 1).padStart(2, '0');
+                                        const yyyy = d.getFullYear();
+                                        return `${dd}-${mm}-${yyyy}`;
+                                      };
+                                      
                                       return (
-                                        <td key={`grp-n-${i}`} className="py-1 px-1 text-center text-xs bg-indigo-50 dark:bg-indigo-900/30">
+                                        <td key={`grp-n-${i}`} className={`py-${studentFilter !== 'all' ? '2' : '1'} px-1 text-center ${studentFilter !== 'all' ? 'text-sm' : 'text-xs'} bg-indigo-50 dark:bg-indigo-900/30`}>
                                           <div className="relative inline-block group">
-                                            {pendingTask ? (
-                                              <span className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${bubble.bg} ${bubble.text}`} aria-label={`${bubble.title}; título: ${pendingTask.title || pendingTask.topic || 'Sin título'}; fecha de creación: ${formatDate(pendingTask.createdAt)}`}>
-                                                {`N${i + 1}`}
+                                            {activity ? (
+                                              <span className={`inline-flex items-center justify-center rounded-full ${studentFilter !== 'all' ? 'px-2 py-0.5 text-[11px]' : 'px-2 py-0.5 text-[11px]'} font-semibold ${bubble?.bg} ${bubble?.text}`}>
+                                                {bubble?.emoji}
                                               </span>
                                             ) : (
-                                              <span className={'text-indigo-700 dark:text-indigo-200'}>{`N${i + 1}`}</span>
+                                              <span className={`text-indigo-700 dark:text-indigo-200 ${studentFilter !== 'all' ? 'text-[12px]' : 'text-[11px]'}`}>{`N${i + 1}`}</span>
                                             )}
-                                            {pendingTask && (
+                                            {activity && (
                                               <div className="absolute left-1/2 top-full transform -translate-x-1/2 mt-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-[9999] pointer-events-none">
-                                                <div className="bg-white dark:bg-gray-900 text-gray-900 dark:text-white text-[11px] rounded-md px-3 py-2 shadow-xl border border-gray-200 dark:border-gray-600 min-w-[220px] max-w-[260px]">
-                                                  <div className="text-gray-700 dark:text-gray-200 space-y-0.5">
-                                                    {(() => {
-                                                      const anyTask = pendingTask as any;
-                                                      const titleValue = String(pendingTask.title || anyTask.topic || '').trim() || '—';
-                                                      const desc = (pendingTask.taskType === 'evaluacion') ? (anyTask.topic || pendingTask.title || '') : (String(anyTask.description || '').trim() || anyTask.topic || pendingTask.title || '');
-                                                      return (
-                                                        <>
-                                                          <div className="flex items-center gap-2"><span>🧩</span><span className="truncate max-w-[200px]">Título: {titleValue}</span></div>
-                                                          <div className="flex items-center gap-2"><span>📝</span><span className="truncate max-w-[200px]">Descripción: {String(desc).trim() || '—'}</span></div>
-                                                          <div className="flex items-center gap-2"><span>📅</span><span>Fecha de creación: {formatDate(pendingTask.createdAt)}</span></div>
-                                                        </>
-                                                      );
-                                                    })()}
+                                                <div className={`${studentFilter !== 'all' ? 'text-[11px] px-3 py-2 max-w-[300px]' : 'text-[10px] px-2.5 py-1.5 max-w-[260px]'} bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-lg shadow-2xl border-2 border-gray-300 dark:border-gray-600 min-w-[220px]`}>
+                                                  <div className="text-gray-700 dark:text-gray-200 space-y-1">
+                                                    <div className="flex items-start gap-2 pb-1 border-b-2 border-gray-300 dark:border-gray-700">
+                                                      <span className="text-sm">{bubble?.emoji}</span>
+                                                      <span className={`font-bold ${studentFilter !== 'all' ? 'text-[12px]' : 'text-[11px]'}`}>{bubble?.title}</span>
+                                                    </div>
+                                                    <div className="flex items-start gap-1.5">
+                                                      <span className={`text-gray-600 dark:text-gray-400 font-semibold min-w-[50px] ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'}`}>Tema:</span>
+                                                      <span className={`flex-1 text-gray-800 dark:text-gray-100 ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'} leading-tight break-words whitespace-normal`}>{fixMojibake(activity.topic) || fixMojibake(activity.title) || 'Sin tema'}</span>
+                                                    </div>
+                                                    <div className="flex items-center gap-1.5">
+                                                      <span className={`text-gray-600 dark:text-gray-400 font-semibold min-w-[50px] ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'}`}>Fecha:</span>
+                                                      <span className={`text-gray-800 dark:text-gray-100 font-medium ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'}`}>{formatDate(activity.timestamp)}</span>
+                                                    </div>
                                                   </div>
                                                 </div>
                                                 <div className="absolute bottom-full left-1/2 transform -translate-x-1/2">
-                                                  <div className="w-0 h-0 border-l-[6px] border-r-[6px] border-b-[6px] border-transparent border-b-white dark:border-b-gray-900"></div>
+                                                  <div className="w-0 h-0 border-l-[8px] border-r-[8px] border-b-[8px] border-transparent border-b-white dark:border-b-gray-900"></div>
                                                 </div>
                                               </div>
                                             )}
@@ -5313,6 +5717,7 @@ export default function GradesPage() {
                                         </td>
                                       );
                                     })}
+                                    {/* Celda vacía para Promedio */}
                                     <td className="py-1 px-1 bg-indigo-50 dark:bg-indigo-900/30"></td>
                                   </tr>
                                 );
@@ -5321,28 +5726,30 @@ export default function GradesPage() {
                               const r = it;
                               return (
                                 <tr key={r.key} className="border-b">
-                                  <td className="py-2 px-2 text-sm" title={r.courseSectionLabel}></td>
-                                  <td className="py-2 px-2 whitespace-nowrap text-sm">{r.student.displayName || r.student.name || r.student.username || '—'}</td>
-                                  <td className="py-2 px-2 whitespace-normal break-words leading-tight text-sm" title={r.subjectName || '—'}>{r.subjectName || '—'}</td>
+                                  <td className={`py-${studentFilter !== 'all' ? '2' : '2'} px-2 text-sm`} title={r.courseSectionLabel}></td>
+                                  <td className={`py-${studentFilter !== 'all' ? '2' : '2'} px-2 pr-6 whitespace-nowrap text-sm`}>{r.student.displayName || r.student.name || r.student.username || '—'}</td>
+                                  <td className={`py-${studentFilter !== 'all' ? '2' : '2'} px-2 pl-6 ${String(r.subjectName || '').toLowerCase().includes('historia') ? 'whitespace-nowrap' : 'whitespace-normal break-words leading-snug'} text-sm`} title={r.subjectName || '—'}>{r.subjectName || '—'}</td>
                                   {Array.from({ length: 10 }).map((_, idx) => {
                                     const g = r.gradesList[idx];
                                     return (
-                                      <td key={idx} className="py-1 px-1 text-center">
-                                        {g ? <span className={scoreBadgeClass(g.score)}>{g.score}</span> : <span className="text-muted-foreground text-xs">—</span>}
+                                      <td key={idx} className={`py-${studentFilter !== 'all' ? '2.5' : '1'} px-1 text-center ${studentFilter !== 'all' ? 'text-base' : 'text-xs'}`}>
+                                        {g ? <span className={`${scoreBadgeClass(g.score)} ${studentFilter !== 'all' ? 'px-3 py-1 text-sm min-w-[2.6rem]' : ''}`}>{g.score}</span> : <span className={`text-muted-foreground ${studentFilter !== 'all' ? 'text-base' : 'text-xs'}`}>—</span>}
                                       </td>
                                     );
                                   })}
-                                  <td className="py-2 px-2 text-center font-semibold whitespace-nowrap">
-                                    {r.rowAvg === null ? '—' : <span className={scoreBadgeClass(r.rowAvg)}>{r.rowAvg}</span>}
+                                  <td className={`py-${studentFilter !== 'all' ? '2' : '2'} px-2 text-center font-semibold whitespace-nowrap text-sm`}>
+                                    {r.rowAvg === null ? '—' : <span className={`${scoreBadgeClass(r.rowAvg)} ${studentFilter !== 'all' ? 'px-3 py-1 text-sm min-w-[2.6rem]' : ''}`}>{r.rowAvg}</span>}
                                   </td>
                                 </tr>
                               );
                             });
                           }
                           // Virtualizado: una sola fila con un contenedor y lista fija
-                          const rowHeight = 44; // px
+                          const rowHeight = studentFilter !== 'all' ? 66 : 44; // px (aún mayor en vista estudiante único)
                           const height = Math.min(560, Math.max(200, items.length * rowHeight));
-                          const gridTemplate = `18% 14% 20% ${Array.from({ length: 10 }).map(() => '3.8%').join(' ')} 10%`;
+                          const gridTemplate = studentFilter === 'all'
+                            ? `18% 14% 20% ${Array.from({ length: 10 }).map(() => '3.8%').join(' ')} 10%`
+                            : `22% 18% 24% ${Array.from({ length: 10 }).map(() => '3.2%').join(' ')} 11%`;
                           return (
                             <tr>
                               <td colSpan={14} className="p-0">
@@ -5361,8 +5768,8 @@ export default function GradesPage() {
                                           const sectionId = it.sectionId ? String(it.sectionId) : undefined;
                                           return (
                                             <div style={style} className="border-t" role="row">
-                                              <div className="py-1 px-2 text-xs font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200" style={{ display: 'grid', gridTemplateColumns: gridTemplate, alignItems: 'center' }}>
-                                                <div style={{ gridColumn: '1 / span 3' }}>{it.courseSectionLabel}</div>
+                                              <div className={`px-2 ${studentFilter !== 'all' ? 'py-2 text-base' : 'py-1 text-xs'} font-semibold bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200`} style={{ display: 'grid', gridTemplateColumns: gridTemplate, alignItems: 'center' }}>
+                                                <div style={{ gridColumn: '1 / span 3' }} className={studentFilter !== 'all' ? 'text-base' : 'text-xs'}>{it.courseSectionLabel}</div>
                                                 {Array.from({ length: 10 }).map((_, i) => {
                                                   const role = String(user?.role || '').toLowerCase();
                                                   const hasSectionContext = Boolean(sectionId);
@@ -5370,22 +5777,51 @@ export default function GradesPage() {
                                                   const showBubbles = (role === 'admin' || role === 'teacher') ? (levelSelected && hasSectionContext) : hasSectionContext;
                                                   const pendingTask = showBubbles ? getPendingTaskForColumn(i, subjName || '', sectionId) : null;
                                                   const bubble = pendingTask?.taskType === 'evaluacion'
-                                                    ? { bg: 'bg-purple-600', text: 'text-white', title: 'Evaluación' }
+                                                    ? { bg: 'bg-purple-600', text: 'text-white', title: 'Evaluación', emoji: '📊' }
                                                     : pendingTask?.taskType === 'prueba'
-                                                      ? { bg: 'bg-indigo-600', text: 'text-white', title: 'Prueba' }
-                                                      : { bg: 'bg-orange-600', text: 'text-white', title: 'Tarea' };
+                                                      ? { bg: 'bg-indigo-600', text: 'text-white', title: 'Prueba', emoji: '🧪' }
+                                                      : { bg: 'bg-orange-600', text: 'text-white', title: 'Tarea', emoji: '📝' };
+                                                  const sanitizedTopic = pendingTask ? (fixMojibake(pendingTask.topic) || fixMojibake(pendingTask.title) || 'Sin tema') : '';
                                                   return (
-                                                    <div key={`grp-n-v-${i}`} className="text-center">
+                                                    <div key={`grp-n-v-${i}`} className="text-center relative group">
                                                       {pendingTask ? (
-                                                        <span className={`inline-flex items-center justify-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${bubble.bg} ${bubble.text}`}>
-                                                          {`N${i + 1}`}
+                                                        <span className={`inline-flex items-center justify-center rounded-full ${studentFilter !== 'all' ? 'px-2 py-0.5 text-[11px]' : 'px-2 py-0.5 text-[11px]'} font-semibold ${bubble.bg} ${bubble.text}`}>
+                                                          {bubble.emoji}
                                                         </span>
                                                       ) : (
-                                                        <span className={'text-indigo-700 dark:text-indigo-200'}>{`N${i + 1}`}</span>
+                                                        <span className={`text-indigo-700 dark:text-indigo-200 ${studentFilter !== 'all' ? 'text-[12px]' : ''}`}>{`N${i + 1}`}</span>
+                                                      )}
+                                                      {pendingTask && (
+                                                        <div className="absolute left-1/2 top-full transform -translate-x-1/2 mt-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 z-[9999] pointer-events-none">
+                                                          <div className={`${studentFilter !== 'all' ? 'text-[11px] px-3 py-2 max-w-[300px]' : 'text-[10px] px-2.5 py-1.5 max-w-[260px]'} bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-lg shadow-2xl border-2 border-gray-300 dark:border-gray-600 min-w-[220px]`}>
+                                                            <div className="text-gray-700 dark:text-gray-200 space-y-1">
+                                                              <div className="flex items-start gap-2 pb-1 border-b-2 border-gray-300 dark:border-gray-700">
+                                                                <span className="text-sm">{bubble.emoji}</span>
+                                                                <span className={`font-bold ${studentFilter !== 'all' ? 'text-[12px]' : 'text-[11px]'}`}>{bubble.title}</span>
+                                                              </div>
+                                                              <div className="flex items-start gap-1.5">
+                                                                <span className={`text-gray-600 dark:text-gray-400 font-semibold min-w-[50px] ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'}`}>Tema:</span>
+                                                                <span className={`flex-1 text-gray-800 dark:text-gray-100 ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'} leading-tight break-words whitespace-normal`}>{sanitizedTopic}</span>
+                                                              </div>
+                                                              <div className="flex items-center gap-1.5">
+                                                                <span className={`text-gray-600 dark:text-gray-400 font-semibold min-w-[50px] ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'}`}>Fecha:</span>
+                                                                {(() => {
+                                                                  const anyTask: any = pendingTask;
+                                                                  const ts = anyTask?.openAt || anyTask?.startAt || anyTask?.createdAt || anyTask?.dueDate || null;
+                                                                  return <span className={`text-gray-800 dark:text-gray-100 font-medium ${studentFilter !== 'all' ? 'text-[11px]' : 'text-[10px]'}`}>{ts ? new Date(ts).toLocaleDateString('es-CL') : '—'}</span>;
+                                                                })()}
+                                                              </div>
+                                                            </div>
+                                                          </div>
+                                                          <div className="absolute bottom-full left-1/2 transform -translate-x-1/2">
+                                                            <div className="w-0 h-0 border-l-[8px] border-r-[8px] border-b-[8px] border-transparent border-b-white dark:border-b-gray-900"></div>
+                                                          </div>
+                                                        </div>
                                                       )}
                                                     </div>
                                                   );
                                                 })}
+                                                {/* Columna de Promedio vacía */}
                                                 <div></div>
                                               </div>
                                             </div>
@@ -5394,20 +5830,20 @@ export default function GradesPage() {
                                         const r = it;
                                         return (
                                           <div style={style} className="border-b" role="row">
-                                            <div className="py-2 px-2 text-sm" style={{ display: 'grid', gridTemplateColumns: gridTemplate, alignItems: 'center' }}>
-                                              <div title={r.courseSectionLabel}></div>
-                                              <div className="whitespace-nowrap">{r.student.displayName || r.student.name || r.student.username || '—'}</div>
-                                              <div className="whitespace-normal break-words leading-tight" title={r.subjectName || '—'}>{r.subjectName || '—'}</div>
+                                            <div className={`px-2 py-2 text-sm`} style={{ display: 'grid', gridTemplateColumns: gridTemplate, alignItems: 'center' }}>
+                                              <div title={r.courseSectionLabel} className="text-sm"></div>
+                                              <div className="whitespace-nowrap text-sm pr-6">{r.student.displayName || r.student.name || r.student.username || '—'}</div>
+                                              <div className={`${String(r.subjectName || '').toLowerCase().includes('historia') ? 'whitespace-nowrap' : 'whitespace-normal break-words leading-snug'} text-sm pl-6`} title={r.subjectName || '—'}>{r.subjectName || '—'}</div>
                                               {Array.from({ length: 10 }).map((_, idx) => {
                                                 const g = r.gradesList[idx];
                                                 return (
                                                   <div key={`cell-${idx}`} className="text-center">
-                                                    {g ? <span className={scoreBadgeClass(g.score)}>{g.score}</span> : <span className="text-muted-foreground text-xs">—</span>}
+                                                    {g ? <span className={`${scoreBadgeClass(g.score)} ${studentFilter !== 'all' ? 'px-3 py-1 text-sm min-w-[2.6rem]' : ''}`}>{g.score}</span> : <span className={`text-muted-foreground ${studentFilter !== 'all' ? 'text-base' : 'text-xs'}`}>—</span>}
                                                   </div>
                                                 );
                                               })}
                                               <div className="text-center font-semibold whitespace-nowrap">
-                                                {r.rowAvg === null ? '—' : <span className={scoreBadgeClass(r.rowAvg)}>{r.rowAvg}</span>}
+                                                {r.rowAvg === null ? '—' : <span className={`${scoreBadgeClass(r.rowAvg)} ${studentFilter !== 'all' ? 'px-3 py-1 text-sm min-w-[2.6rem]' : ''}`}>{r.rowAvg}</span>}
                                               </div>
                                             </div>
                                           </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '@/hooks/use-toast';
+import { useLanguage } from '@/contexts/language-context';
 import { sqlDB } from '@/lib/idb-sql';
 import { setForceIDB, isFirebaseEnabled } from '@/lib/sql-config';
 import { firestoreDB } from '@/lib/firestore-database';
@@ -67,12 +68,13 @@ const sqlDatabase = {
   getGradesByYear: (year: number) => backend().getGradesByYear(year),
   // actividades
   insertActivities: (activities: ActivityRecord[], onProgress?: (progress: { processed: number; total: number; currentBatch: number; totalBatches: number; errors: number; successRate: number }) => void) => (backend() as any).insertActivities(activities, onProgress),
-  getActivitiesByYear: (year: number) => (backend() as any).getActivitiesByYear(year),
+  getActivitiesByYear: (year: number, filters?: { courseId?: string | null; sectionId?: string | null; subjectId?: string | null }) => (backend() as any).getActivitiesByYear(year, filters),
   deleteActivitiesByYear: (year: number) => (backend() as any).deleteActivitiesByYear(year)
 };
 
 export function useGradesSQL() {
   const { toast } = useToast();
+  const { translate } = useLanguage();
   const [isConnected, setIsConnected] = useState(() => isSQLConnected());
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -444,8 +446,8 @@ export function useGradesSQL() {
       }
 
       toast({
-        title: 'Calificaciones guardadas',
-        description: `${success} calificaciones subidas exitosamente${errors > 0 ? `, ${errors} errores` : ''}`,
+        title: translate('gradesSQLSaved'),
+        description: `${success} ${translate('gradesSQLUploadedSuccess')}${errors > 0 ? `, ${errors} ${translate('gradesSQLWithErrors')}` : ''}`,
         variant: errors > 0 ? 'destructive' : 'default'
       });
       return true;
@@ -458,15 +460,15 @@ export function useGradesSQL() {
       });
       
       toast({
-        title: 'Error al subir calificaciones',
-        description: e?.message || 'Error desconocido',
+        title: translate('gradesSQLUploadError'),
+        description: e?.message || translate('gradesSQLUnknownError'),
         variant: 'destructive'
       });
       return false;
     } finally {
       setIsUploading(false);
     }
-  }, [isConnected, isUploading, checkConnection, updateCountersAfterUpload, toast]);
+  }, [isConnected, isUploading, checkConnection, updateCountersAfterUpload, toast, translate]);
 
   const getActivitiesByYear = useCallback(async (year: number) => {
     try {
@@ -514,13 +516,13 @@ export function useGradesSQL() {
       } catch (e) {
         console.warn('⚠️ [HOOK] Error disparando evento de actividades:', e);
       }
-      toast({ title: 'Actividades SQL guardadas', description: `${activities.length} actividades`, variant: 'default' });
+      toast({ title: translate('gradesSQLActivitiesSaved'), description: `${activities.length} ${translate('gradesSQLActivitiesCount')}`, variant: 'default' });
       return true;
     } catch (e: any) {
-      toast({ title: 'Error al guardar actividades', description: e?.message || 'No se pudieron guardar', variant: 'destructive' });
+      toast({ title: translate('gradesSQLActivitiesError'), description: e?.message || translate('gradesSQLActivitiesFailed'), variant: 'destructive' });
       return false;
     }
-  }, [isConnected, checkConnection, toast]);
+  }, [isConnected, checkConnection, toast, translate]);
 
   const deleteGradesByYear = useCallback(async (year: number) => {
     if (isDeleting) return false;
@@ -700,8 +702,8 @@ export function useGradesSQL() {
       }));
 
       toast({
-        title: 'Borrado SQL completado',
-        description: `${res.deleted} registros eliminados del año ${year}`,
+        title: translate('gradesSQLDeleteCompleted'),
+        description: `${res.deleted} ${translate('gradesSQLDeletedFromYear')} ${year}`,
         variant: 'default'
       });
       return true;
@@ -713,15 +715,15 @@ export function useGradesSQL() {
         elapsedTime: prev ? (Date.now() - prev.startTime) : 0
       }));
       toast({
-        title: 'Error al eliminar',
-        description: e?.message || 'No se pudieron eliminar las calificaciones',
+        title: translate('gradesSQLDeleteError'),
+        description: e?.message || translate('gradesSQLDeleteFailed'),
         variant: 'destructive'
       });
       return false;
     } finally {
       setIsDeleting(false);
     }
-  }, [isDeleting, isConnected, checkConnection, countGradesByYear, countAllGrades, toast]);
+  }, [isDeleting, isConnected, checkConnection, countGradesByYear, countAllGrades, toast, translate]);
 
   /**
    * deleteAllGrades - Elimina TODAS las calificaciones de Firebase sin filtro de año
@@ -891,8 +893,8 @@ export function useGradesSQL() {
       }));
 
       toast({
-        title: 'Eliminación total completada',
-        description: `${totalDeleted.toLocaleString()} registros eliminados de Firebase`,
+        title: translate('gradesSQLTotalDeleteCompleted'),
+        description: `${totalDeleted.toLocaleString()} ${translate('gradesSQLRecordsDeleted')}`,
         variant: 'default'
       });
       return true;
@@ -906,15 +908,15 @@ export function useGradesSQL() {
         elapsedTime: prev ? (Date.now() - prev.startTime) : 0
       }));
       toast({
-        title: 'Error en eliminación total',
-        description: e?.message || 'No se pudieron eliminar todos los registros',
+        title: translate('gradesSQLTotalDeleteError'),
+        description: e?.message || translate('gradesSQLTotalDeleteFailed'),
         variant: 'destructive'
       });
       return false;
     } finally {
       setIsDeleting(false);
     }
-  }, [isDeleting, isConnected, checkConnection, totalGrades, toast]);
+  }, [isDeleting, isConnected, checkConnection, totalGrades, toast, translate]);
 
   const clearAllSQLData = useCallback(async () => {
     try {
@@ -934,20 +936,20 @@ export function useGradesSQL() {
       }));
       
       toast({
-        title: res.success ? 'SQL reiniciado' : 'Error al reiniciar SQL',
+        title: res.success ? translate('gradesSQLReset') : translate('gradesSQLResetError'),
         description: res.logs.join('\n'),
         variant: 'default'
       });
       return res.success;
     } catch (e: any) {
       toast({
-        title: 'Error en reinicio SQL',
-        description: e?.message || 'No se pudo limpiar la base de datos',
+        title: translate('gradesSQLResetError'),
+        description: e?.message || translate('gradesSQLResetFailed'),
         variant: 'destructive'
       });
       return false;
     }
-  }, [toast]);
+  }, [toast, translate]);
 
   const getStorageInfo = useCallback(() => {
     // En IndexedDB no tenemos tamaño exacto; devolvemos contadores disponibles
