@@ -221,24 +221,60 @@ export default function GradesPage() {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, '') // elimina comas y otros signos
+    // Tratamiento especial: convertir guiones y guiones bajos en espacios ANTES de limpiar
+    .replace(/[_\-]+/g, ' ')
+    .replace(/[^a-z0-9\s]/g, '') // elimina comas y otros signos, preservando espacios
     .replace(/\s+/g, ' ')
     .trim();
 
   // Canonizador de nombres de asignaturas para tolerar variaciones de importación (acentos y cortes)
   const canonicalSubject = (s?: string) => {
     const n = normSubj(String(s || ''));
+    // Reparaciones de patrones donde un importador eliminó la vocal acentuada completa (geografía -> geografa, educación -> educacin, física -> fsica, comunicación -> comunicacin)
+    let fixed = n
+      .replace(/\bgeografa\b/g, 'geografia')
+      .replace(/\beducacin\b/g, 'educacion')
+      .replace(/\bfsica\b/g, 'fisica')
+      .replace(/\bcomunicacin\b/g, 'comunicacion');
+    // Si hubo cambios, log opcional (solo primeras veces para no saturar)
+    if (fixed !== n && typeof window !== 'undefined') {
+      const key = '__canon_fix_logged__';
+      const already = (window as any)[key] || 0;
+      if (already < 10) {
+        console.log(`🧪 [canonicalSubject] FIX aplicado: '${n}' → '${fixed}'`);
+        (window as any)[key] = already + 1;
+      }
+    }
+    const v = fixed;
     // Normalizaciones específicas conocidas
-    if (n.startsWith('lenguaje y comunic')) return 'lenguaje y comunicacion';
-    if (n.startsWith('matemat')) return 'matematicas';
-    if (n.startsWith('ciencias naturales')) return 'ciencias naturales';
-    if (n.startsWith('historia y geografia')) return 'historia y geografia'; // ignorar "y ciencias sociales"
-    if (n.startsWith('educacion fisica')) return 'educacion fisica';
-    if (n.startsWith('artes visuales')) return 'artes visuales';
-    if (n.startsWith('musica')) return 'musica';
-    if (n.startsWith('tecnologia')) return 'tecnologia';
-    if (n.startsWith('orientacion')) return 'orientacion';
-    return n;
+    if (v.startsWith('lenguaje y comunic')) return 'lenguaje y comunicacion';
+    if (v.startsWith('matemat')) return 'matematicas';
+    if (v.startsWith('ciencias naturales')) return 'ciencias naturales';
+    // Historia: distintos formatos posibles
+    // Casos observados tras normalizar (se eliminan comas):
+    //  - 'historia geografia y ciencias sociales' (coma removida antes de geografía)
+    //  - 'historia y geografia y ciencias sociales'
+    //  - 'historia y geografia'
+    //  - 'historia geografia' (cuando se pierde la 'y' por formato CSV)
+    //  - 'historia geografa' (mojibake: í → a)
+    if (
+      v.startsWith('historia y geografia') ||
+      v.startsWith('historia geografia y ciencias sociales') ||
+      v.startsWith('historia y geografia y ciencias sociales') ||
+      v === 'historia geografia' ||
+      v === 'historia geografia y ciencias sociales' ||
+      v.startsWith('historia geografa y ciencias sociales') || // variante con pérdida de í (mojibake)
+      v.startsWith('historia geografa') || // variante corta con mojibake
+      v === 'historia geografa'
+    ) return 'historia y geografia';
+    // Extra: si contiene ambas palabras separadas pero sin 'y', unificamos
+    if (/^historia\s+geograf[ia](\b|\s)/.test(v)) return 'historia y geografia';
+    if (v.startsWith('educacion fisica')) return 'educacion fisica';
+    if (v.startsWith('artes visuales')) return 'artes visuales';
+    if (v.startsWith('musica')) return 'musica';
+    if (v.startsWith('tecnologia')) return 'tecnologia';
+    if (v.startsWith('orientacion')) return 'orientacion';
+    return v;
   };
 
   // Arreglo heurístico de textos con mojibake común en cargas masivas (UTF-8 mal decodificado)
@@ -247,6 +283,8 @@ export default function GradesPage() {
     let s = String(txt);
     // Eliminar caracteres de control ASCII de bajo rango
     s = s.replace(/[\x00-\x08\x0B\x0C\x0E\x0F]/g, '');
+    // Eliminar carácter de reemplazo Unicode � (U+FFFD) que indica encoding inválido
+    s = s.replace(/\uFFFD/g, '');
     // Normalizar espacios no separables y similares
     s = s.replace(/\u00A0/g, ' ');
     // Intento de doble decodificación (Latin1 -> UTF-8) si parece mojibake generalizado
@@ -3329,6 +3367,20 @@ export default function GradesPage() {
         sectionId: g.sectionId,
         subjectId: g.subjectId
       })));
+
+      // 🧪 HISTORIA: Conteos previos por etapa (solo inicial aquí, otras etapas se loguean más abajo)
+      try {
+        const hAll = grades.filter(g => String(g.subjectId || '').toLowerCase().includes('historia'));
+        if (hAll.length) {
+          const hNullSection = hAll.filter(g => !g.sectionId).length;
+          const distinctSections = new Set(hAll.map(g => String(g.sectionId || '∅')));
+          console.log(`🧪 [HISTORIA PRE] Total=${hAll.length}, sinSection=${hNullSection}, secciones=${Array.from(distinctSections)}`);
+        } else {
+          console.log('🧪 [HISTORIA PRE] No hay calificaciones de Historia antes de filtrar');
+        }
+      } catch (e) {
+        console.warn('🧪 [HISTORIA PRE] Error conteo inicial Historia:', e);
+      }
     } else {
       console.warn(`⚠️ [filteredGrades] NO HAY CALIFICACIONES PARA FILTRAR`);
     }
@@ -3474,7 +3526,30 @@ export default function GradesPage() {
       uniqueSubjects.add(name);
     }
   });
-  console.log(`🔍 [filteredGrades] Asignaturas únicas en calificaciones (${uniqueSubjects.size}):`, Array.from(uniqueSubjects));
+    console.log(`🔍 [filteredGrades] Asignaturas únicas en calificaciones (${uniqueSubjects.size}):`, Array.from(uniqueSubjects));
+    // 🧪 EXTRA DEBUG HISTORIA: listar primeras 10 calificaciones relacionadas a Historia para verificar normalización
+    try {
+      const historiaGrades = grades.filter(g => {
+        const sid = String(g.subjectId || '').toLowerCase();
+        // subjectId puede venir con guiones o espacios ya normalizados
+        return sid.includes('historia') || sid.includes('geografia');
+      }).slice(0, 10);
+      if (historiaGrades.length) {
+        console.log(`🧪 [HISTORIA DEBUG] Muestra (${historiaGrades.length}) subjectId/raw → canon + sectionId + gradedAt (YYYY-MM)`,
+          historiaGrades.map(g => {
+            const raw = String(g.subjectId || '').replace(/_/g, ' ');
+            const canon = canonicalSubject(raw);
+            const dt = g.gradedAt ? new Date(g.gradedAt) : null;
+            const ym = dt ? `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}` : 'N/A';
+            return { testId: g.testId, raw, canon, sectionId: g.sectionId || null, ym };
+          })
+        );
+      } else {
+        console.log('🧪 [HISTORIA DEBUG] No se detectaron calificaciones de Historia en grades actuales');
+      }
+    } catch (e) {
+      console.warn('🧪 [HISTORIA DEBUG] Error generando muestra Historia:', e);
+    }
   console.log(`🔍 [filteredGrades] Filtro de asignatura seleccionado: "${subjectFilter}"`);
   console.log(`🔍 [filteredGrades] Filtro normalizado: "${normSubj(subjectFilter)}"`);
 
@@ -3527,6 +3602,32 @@ export default function GradesPage() {
         }
         
         const secMatch = visibleSectionIds.has(effectiveSectionId);
+        // 🛠️ Fallback: si no hay match directo porque la calificación trae sólo la letra ('a','b', etc.)
+        // intentar resolver por letra buscando una sección visible cuyo nombre termine en esa letra.
+        let finalSecMatch = secMatch;
+        const letterCandidate = String(g.sectionId || '').trim().toLowerCase();
+        if (!finalSecMatch && letterCandidate && letterCandidate.length === 1) {
+          // Buscar sección cuyo id esté en visibleSectionIds y cuyo nombre/letter coincida
+          const candidate = sections.find(s => {
+            if (!visibleSectionIds.has(String(s.id))) return false;
+            const nm = String(s.name || '').trim().toLowerCase();
+            // letra explícita en propiedad custom (si existiera)
+            const explicit = (s as any).letter ? String((s as any).letter).toLowerCase() : '';
+            return explicit === letterCandidate || nm.endsWith(` ${letterCandidate}`) || nm === letterCandidate;
+          });
+          if (candidate) {
+            finalSecMatch = true;
+            // Reescribir sectionId para que el resto del pipeline la reconozca (no mutar original 'g')
+            effectiveSectionId = String(candidate.id);
+            if (afterRoleFilter <= 5) {
+              console.log(`🔁 [Section Fallback] letra='${letterCandidate}' → sección '${candidate.name}' (${candidate.id}) aplicada para testId=${g.testId}`);
+            }
+          }
+        }
+        // Si tras fallback sigue sin coincidir, descartar (a menos que rol admin permita ver sin sección asignada)
+        if (!finalSecMatch) {
+          if (user?.role !== 'admin') return false;
+        }
         if (secMatch) gradesSectionMatch++;
         if (!secMatch) return false;
       } else {
@@ -4964,8 +5065,11 @@ export default function GradesPage() {
           (() => {
             // 🔎 Coincidencia flexible de asignaturas para datos heterogéneos (CSV/LS/SQL)
             const subjectLooseMatch = (a?: string, b?: string) => {
-              const A = canonicalSubject(String(a || ''));
-              const B = canonicalSubject(String(b || ''));
+              // Limpiar mojibake antes de canonizar
+              const cleanA = fixMojibake(String(a || ''));
+              const cleanB = fixMojibake(String(b || ''));
+              const A = canonicalSubject(cleanA);
+              const B = canonicalSubject(cleanB);
               if (!A && !B) return true;
               if (!A || !B) return false;
               if (A === B || nearEqual(A, B)) return true;
@@ -5107,7 +5211,9 @@ export default function GradesPage() {
                   
                   const filteredNames = new Set<string>();
                   nameSet.forEach(name => {
-                    const normalized = normSubj(name);
+                    // Aplicar fixMojibake ANTES de normalizar para que coincida con validNames
+                    const cleanedName = fixMojibake(String(name));
+                    const normalized = normSubj(cleanedName);
                     if (validNames.has(normalized)) {
                       filteredNames.add(name);
                     } else {
@@ -5142,34 +5248,29 @@ export default function GradesPage() {
                     {/* Tabla optimizada: menos espacios vacíos; reducir tipografía en vista filtrada por estudiante para mayor densidad */}
                     <table className={`w-full table-fixed border-collapse ${studentFilter !== 'all' ? 'text-sm' : 'text-sm'}`}>
                       <colgroup>
-                        {(() => {
-                          const isLongHistory = String(subjName || '').toLowerCase().includes('historia');
-                          if (studentFilter === 'all') {
-                            return (
-                              <>
-                                <col style={{ width: '18%' }} />
-                                <col style={{ width: '14%' }} />
-                                <col style={{ width: isLongHistory ? '26%' : '20%' }} />
-                                {Array.from({ length: 10 }).map((_, i) => (
-                                  <col key={i} style={{ width: '3.8%' }} />
-                                ))}
-                                <col style={{ width: '10%' }} />
-                              </>
-                            );
-                          }
-                          const subjectWidth = isLongHistory ? '30%' : '24%';
-                          return (
-                            <>
-                              <col style={{ width: '22%' }} />
-                              <col style={{ width: '18%' }} />
-                              <col style={{ width: subjectWidth }} />
-                              {Array.from({ length: 10 }).map((_, i) => (
-                                <col key={i} style={{ width: '3.2%' }} />
-                              ))}
-                              <col style={{ width: '11%' }} />
-                            </>
-                          );
-                        })()}
+                        {studentFilter === 'all' ? (
+                          <>
+                            <col style={{ width: '18%' }} />
+                            <col style={{ width: '14%' }} />
+                            {/* Ancho fijo para TODAS las asignaturas para alinear burbujas */}
+                            <col style={{ width: '20%' }} />
+                            {Array.from({ length: 10 }).map((_, i) => (
+                              <col key={i} style={{ width: '3.8%' }} />
+                            ))}
+                            <col style={{ width: '10%' }} />
+                          </>
+                        ) : (
+                          <>
+                            <col style={{ width: '22%' }} />
+                            <col style={{ width: '18%' }} />
+                            {/* Ancho fijo para TODAS las asignaturas para alinear burbujas */}
+                            <col style={{ width: '24%' }} />
+                            {Array.from({ length: 10 }).map((_, i) => (
+                              <col key={i} style={{ width: '3.2%' }} />
+                            ))}
+                            <col style={{ width: '11%' }} />
+                          </>
+                        )}
                       </colgroup>
                       {/* Encabezado visible solo en la primera tabla */}
                       {idx === 0 && (
@@ -5536,21 +5637,74 @@ export default function GradesPage() {
                             
                             const nameOf = (g: any) => {
                               const found = subjects.find(su => String(su.id) === String(g.subjectId));
-                              return found?.name || (g.subjectId ? String(g.subjectId) : (g as any).subject ? String((g as any).subject) : '');
+                              const raw = found?.name || (g.subjectId ? String(g.subjectId) : (g as any).subject ? String((g as any).subject) : '');
+                              // Limpiar mojibake antes de devolver
+                              return fixMojibake(raw);
                             };
-                            // Filtro por asignatura (si corresponde) usando el canonizador robusto
-                            // Esto maneja tildes, guiones bajos, plurales y pequeñas variaciones de nombre
-                            // Construir lista por asignatura con capacidad de fallback si la normalización falla
-                            let listBySubject = listAll.filter(g => {
-                              if (subjectFilter !== 'all') return true; // con filtro explícito no segmentamos aquí
-                              const rawName = nameOf(g);
-                              const match = subjectLooseMatch(rawName, subjName);
-                              if (!match && (stu.displayName || stu.name)) {
-                                // Log específico para diagnóstico de casos como Sofía
-                                console.debug(`[DBG SubjectMatch] Estudiante=${stu.displayName || stu.name} subjTabla='${subjName}' raw='${rawName}' match=${match}`);
+                            
+                            // 🔍 DEBUG INICIAL: Ver qué hay en listAll para Historia
+                            if (subjName?.toLowerCase().includes('historia') && stu.displayName?.includes('Sofía')) {
+                              console.log(`\n📋 [DEBUG Historia PRE-FILTRO] Estudiante: ${stu.displayName}`);
+                              console.log(`   📋 subjName (tarjeta): "${subjName}"`);
+                              console.log(`   📊 listAll.length: ${listAll.length}`);
+                              if (listAll.length > 0) {
+                                console.log(`   📚 Asignaturas en listAll:`, listAll.map(g => ({
+                                  subjectId: g.subjectId,
+                                  rawName: nameOf(g),
+                                  canonical: canonicalSubject(nameOf(g))
+                                })));
                               }
+                            }
+                            
+                            // Filtro por asignatura: lógica diferente según si hay filtro explícito o no
+                            let listBySubject = listAll.filter(g => {
+                              const rawName = nameOf(g);
+                              
+                              // Si hay filtro de asignatura explícito: comparar con el filtro, no con subjName
+                              if (subjectFilter !== 'all') {
+                                const matchFilter = subjectLooseMatch(rawName, subjectFilter);
+
+                                // 🔍 DEBUG ampliado: mostrar formas limpias y canónicas
+                                if (subjectFilter.toLowerCase().includes('historia') && stu.displayName?.includes('Sofía')) {
+                                  const cleanedRaw = fixMojibake(String(rawName || ''));
+                                  const cleanedFilter = fixMojibake(String(subjectFilter || ''));
+                                  const rawCanon = canonicalSubject(cleanedRaw);
+                                  const filterCanon = canonicalSubject(cleanedFilter);
+                                  console.log(`   🔎 [Con Filtro] rawName="${rawName}" cleanedRaw="${cleanedRaw}" rawCanon="${rawCanon}" vs subjectFilter="${subjectFilter}" cleanedFilter="${cleanedFilter}" filterCanon="${filterCanon}" → ${matchFilter ? '✅' : '❌'}`);
+                                }
+
+                                return matchFilter;
+                              }
+                              
+                              // Sin filtro explícito: cada tarjeta muestra sus calificaciones
+                              const match = subjectLooseMatch(rawName, subjName);
+                              
+                              // 🔍 DEBUG ampliado: mostrar formas limpias y canónicas
+                              if (subjName?.toLowerCase().includes('historia') && stu.displayName?.includes('Sofía')) {
+                                const cleanedRaw = fixMojibake(String(rawName || ''));
+                                const cleanedCard = fixMojibake(String(subjName || ''));
+                                const rawCanon = canonicalSubject(cleanedRaw);
+                                const cardCanon = canonicalSubject(cleanedCard);
+                                console.log(`   🔎 [Sin Filtro] rawName="${rawName}" cleanedRaw="${cleanedRaw}" rawCanon="${rawCanon}" vs subjName="${subjName}" cleanedCard="${cleanedCard}" cardCanon="${cardCanon}" → ${match ? '✅' : '❌'}`);
+                              }
+                              
                               return match;
                             });
+                            
+                            // 🔍 DEBUG POST-FILTRO
+                            if (subjName?.toLowerCase().includes('historia') && stu.displayName?.includes('Sofía')) {
+                              console.log(`\n📊 [DEBUG Historia POST-FILTRO]`);
+                              console.log(`   📊 listBySubject.length: ${listBySubject.length}`);
+                              if (listBySubject.length > 0) {
+                                console.log(`   ✅ Calificaciones encontradas:`, listBySubject.map(g => ({
+                                  score: g.score,
+                                  title: g.title
+                                })));
+                              } else {
+                                console.warn(`   ❌ NO se encontraron calificaciones después del filtro`);
+                              }
+                            }
+                            
                             if (subjectFilter === 'all' && listAll.length > 0 && listBySubject.length === 0) {
                               // Fallback REFINADO: solo aplicar si el estudiante tiene notas de UNA sola asignatura
                               // y además esa asignatura coincide con la tarjeta actual (coincidencia flexible)

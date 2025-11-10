@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import Papa from 'papaparse';
 
 // Configuración para Next.js - Aumentar timeout y deshabilitar límites
 export const maxDuration = 300; // 5 minutos máximo (plan gratuito de Vercel/Next.js)
@@ -185,73 +186,67 @@ export async function POST(request: NextRequest) {
     }
 
     // ===== PARSER CSV PERSONALIZADO que maneja comillas correctamente =====
-    // Esto reemplaza csv-parse para evitar problemas con comillas
-    const parseCSVManually = (csvText: string): any[] => {
-      // Normalizar saltos de línea
-      let normalized = csvText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-      
-      // Usar parseador robusto que maneja quoted fields
-      const parseLine = (line: string): string[] => {
-        const result: string[] = [];
-        let current = '';
-        let inQuotes = false;
-        
-        for (let i = 0; i < line.length; i++) {
-          const char = line[i];
-          const nextChar = line[i + 1];
-          
-          if (char === '"') {
-            if (inQuotes && nextChar === '"') {
-              // Comilla escapada: ""
-              current += '"';
-              i++; // Saltar siguiente comilla
-            } else {
-              // Toggle de estado de comillas
-              inQuotes = !inQuotes;
-            }
-          } else if (char === ',' && !inQuotes) {
-            // Fin de campo
-            result.push(current.trim());
-            current = '';
-          } else {
-            current += char;
-          }
-        }
-        
-        // Agregar último campo
-        result.push(current.trim());
-        
-        // Limpiar comillas de los campos finales
-        return result.map(field => {
-          field = field.trim();
-          if (field.startsWith('"') && field.endsWith('"')) {
-            field = field.slice(1, -1).replace(/""/g, '"');
-          }
-          return field;
-        });
-      };
-      
-      const lines = normalized.split('\n').filter(line => line.trim());
-      if (lines.length === 0) return [];
+    // Normalizador previo: corrige líneas envueltas completas en comillas y dobles comillas internas
+    const normalizeCSVQuoting = (raw: string): string => {
+      // Normalizar saltos de línea a \n
+      const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+      const lines = normalized.split('\n');
+      if (lines.length === 0) return normalized;
 
-      // Parsear encabezados
-      const headers = parseLine(lines[0]);
-      
-      // Parsear filas
-      return lines.slice(1).map((line, idx) => {
-        const fields = parseLine(line);
-        const row: any = {};
-        headers.forEach((header, i) => {
-          // Normalizar header keys
-          const normalizedHeader = header.toLowerCase().trim();
-          row[normalizedHeader] = fields[i] || '';
-        });
-        return row;
-      });
+      const header = lines[0];
+      const fixed: string[] = [header];
+      for (let i = 1; i < lines.length; i++) {
+        let line = lines[i];
+        if (!line) { fixed.push(line); continue; }
+        const trimmed = line.trim();
+        // Si toda la línea está entre comillas, quitar comillas externas
+        if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+          // Remover solo el primer y último caracter de comilla
+          line = trimmed.slice(1, -1);
+          // Reconvertir comillas escapadas dobles a comilla simple
+          line = line.replace(/""/g, '"');
+        }
+        fixed.push(line);
+      }
+      return fixed.join('\n');
     };
 
-    // Usar parser personalizado
-    const rows = parseCSVManually(text);
+    // Parser CSV robusto con papaparse
+    const parseCSVWithPapa = (csvText: string): any[] => {
+      const cleaned = normalizeCSVQuoting(csvText);
+      if (cleaned !== csvText) {
+        console.log('🧽 CSV pre-normalizado: se removieron comillas envolventes por línea');
+      }
+      console.log(`🔬 INICIANDO PARSE CON PAPAPARSE`);
+      console.log(`🔬 PRIMEROS 200 CARACTERES (limpios):\n${cleaned.substring(0, 200)}`);
+      
+      const parseResult = Papa.parse(cleaned, {
+        header: true,           // Primera fila como headers
+        skipEmptyLines: true,   // Ignorar líneas vacías
+        delimiter: ',',         // Delimitador de columnas
+        newline: '',            // Auto-detectar saltos de línea
+        quoteChar: '"',         // Carácter de comillas
+        escapeChar: '"',        // Escape de comillas con ""
+        transformHeader: (h: string) => h.toLowerCase().trim(), // Normalizar headers
+        dynamicTyping: false,   // Mantener todo como strings
+      });
+      
+      if (parseResult.errors && parseResult.errors.length > 0) {
+        console.error('⚠️ ERRORES DE PARSING:', parseResult.errors.slice(0, 5));
+      }
+      
+      console.log(`✅ PAPAPARSE COMPLETADO: ${parseResult.data.length} filas`);
+      console.log(`🔬 HEADERS DETECTADOS: ${JSON.stringify(parseResult.meta.fields)}`);
+      
+      if (parseResult.data.length > 0) {
+        console.log(`🔬 PRIMERA FILA: ${JSON.stringify(parseResult.data[0])}`);
+      }
+      
+      return parseResult.data;
+    };
+
+    // Usar parser robusto con papaparse
+    const rows = parseCSVWithPapa(text);
 
     console.log(`📊 Filas a procesar: ${rows.length}`);
     
