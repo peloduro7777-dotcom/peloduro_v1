@@ -767,16 +767,16 @@ export default function GradesPage() {
         console.log(`✅ Usando asignaciones del año ${selectedYear}`);
         setStudentAssignments(perYearAssigns);
       } else {
-        const globalAssigns = loadJson<any[]>('smart-student-student-assignments', []);
-        console.log(`⚠️ No hay asignaciones para ${selectedYear}, usando globales:`, globalAssigns.length);
+        const globalAssigns = loadJson<any[]>(`smart-student-student-assignments-${selectedYear}`, []);
+        console.log(`⚠️ No hay asignaciones para ${selectedYear}, usando con año:`, globalAssigns.length);
         setStudentAssignments(globalAssigns);
       }
     } catch {
       setCourses(loadJson<Course[]>('smart-student-courses', []));
       setSections(loadJson<Section[]>('smart-student-sections', []));
       setSubjects(loadJson<Subject[]>('smart-student-subjects', []));
-      const globalAssigns = loadJson<any[]>('smart-student-student-assignments', []);
-      console.log(`⚠️ Error en carga, usando asignaciones globales:`, globalAssigns.length);
+      const globalAssigns = loadJson<any[]>(`smart-student-student-assignments-${selectedYear}`, []);
+      console.log(`⚠️ Error en carga, usando asignaciones con año:`, globalAssigns.length);
       setStudentAssignments(globalAssigns);
     }
     // ❌ ELIMINADO: NO sobrescribir las asignaciones que ya cargamos arriba
@@ -1506,7 +1506,7 @@ export default function GradesPage() {
       }
       const users = JSON.parse(localStorage.getItem('smart-student-users') || '[]');
       const subjects = JSON.parse(localStorage.getItem('smart-student-subjects') || '[]');
-      const studentAssignments = JSON.parse(localStorage.getItem('smart-student-student-assignments') || '[]');
+      const studentAssignments = JSON.parse(localStorage.getItem(`smart-student-student-assignments-${selectedYear}`) || '[]');
       const sections = JSON.parse(localStorage.getItem('smart-student-sections') || '[]');
 
       // Índices auxiliares
@@ -2226,7 +2226,7 @@ export default function GradesPage() {
   const existingGrades = isSQLConnected ? (grades as TestGrade[]) : ((LocalStorageManager.getTestGradesForYear(selectedYear) as TestGrade[]) || []);
   console.log(`📊 Cargando pendientes: ${existingGrades.length} calificaciones existentes para ${selectedYear}`);
       const sectionsLS: any[] = loadJson<any[]>('smart-student-sections', []);
-      const assignsLS: any[] = loadJson<any[]>('smart-student-student-assignments', []);
+      const assignsLS: any[] = loadJson<any[]>(`smart-student-student-assignments-${selectedYear}`, []);
       const coursesLS: any[] = loadJson<any[]>('smart-student-courses', []);
       const deriveSectionId = (task: any): string | null => {
         if (task.sectionId) return String(task.sectionId);
@@ -2605,10 +2605,52 @@ export default function GradesPage() {
       return { courses: c, sections: s, subjects: subj };
     }
     // Estudiante
-    const mine = studentAssignments.filter(a => a.studentId === (user as any).id);
+    console.log(`🔍 [allowed] Filtrando assignments para estudiante:`, {
+      userId: (user as any).id,
+      username: user.username,
+      totalAssignments: studentAssignments.length,
+      sampleAssignments: studentAssignments.slice(0, 5).map(a => ({ 
+        studentId: a.studentId, 
+        studentUsername: a.studentUsername, 
+        studentName: a.studentName,
+        sectionId: a.sectionId,
+        courseId: a.courseId
+      }))
+    });
+    
+    // Buscar assignments que coincidan con Sofia
+    console.log(`🔍 [allowed] Buscando assignments para username="${user.username}"`);
+    const byUsername = studentAssignments.filter(a => String(a.studentUsername) === String(user.username));
+    console.log(`   • Por username: ${byUsername.length}`, byUsername.slice(0, 2));
+    
+    const byUserId = studentAssignments.filter(a => String(a.studentId) === String((user as any).id));
+    console.log(`   • Por userId: ${byUserId.length}`, byUserId.slice(0, 2));
+    
+    // Buscar por nombre (fallback)
+    const userName = String((user as any).name || (user as any).displayName || '').toLowerCase();
+    const byName = studentAssignments.filter(a => 
+      String(a.studentName || '').toLowerCase().includes('sofía') || 
+      String(a.studentName || '').toLowerCase().includes('sofia')
+    );
+    console.log(`   • Por nombre (Sofia/Sofía): ${byName.length}`, byName.slice(0, 2));
+    
+    // Filtrar por studentId O por username O por nombre
+    const mine = studentAssignments.filter(a => 
+      String(a.studentId) === String((user as any).id) || 
+      String(a.studentUsername) === String(user.username) ||
+      (userName && String(a.studentName || '').toLowerCase().includes(userName.split(' ')[0]))
+    );
+    
+    console.log(`🔍 [allowed] Assignments encontrados para estudiante: ${mine.length}`, 
+      mine.map(a => ({ sectionId: a.sectionId, courseId: a.courseId }))
+    );
+    
     const c = new Set<string>();
     const s = new Set<string>();
     mine.forEach(a => { if (a.courseId) c.add(a.courseId); if (a.sectionId) s.add(a.sectionId); });
+    
+    console.log(`🔍 [allowed] Secciones permitidas para estudiante: ${s.size}`, Array.from(s));
+    
     return { courses: c, sections: s, subjects: new Set<string>() };
   }, [user, courses, sections, subjects, teacherAssignments, studentAssignments]);
 
@@ -4303,7 +4345,7 @@ export default function GradesPage() {
 
       // Derivar sección SIN expansión y respetar filtros activos
   const sectionsLS = JSON.parse(localStorage.getItem('smart-student-sections') || '[]');
-      const assignsLS = JSON.parse(localStorage.getItem('smart-student-student-assignments') || '[]');
+      const assignsLS = JSON.parse(localStorage.getItem(`smart-student-student-assignments-${selectedYear}`) || '[]');
       const activeTasks: any[] = [];
       const activeSectionFilter = (comboSectionId && comboSectionId !== 'all') ? comboSectionId : (cascadeSectionId ? String(cascadeSectionId) : null);
       const deriveSectionId = (task: any): string | null => {

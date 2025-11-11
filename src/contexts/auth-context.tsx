@@ -382,6 +382,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               displayName: updatedUser.displayName,
               activeCourses: updatedUser.activeCourses,
               email: updatedUser.email,
+              rut: updatedUser.rut, // 🔑 RUT para vincular con calificaciones
               assignedTeachers: updatedUser.assignedTeachers,
               teachingAssignments: updatedUser.teachingAssignments
             };
@@ -491,6 +492,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       displayName: userData.displayName,
       activeCourses: Array.isArray(userData.activeCourses) ? userData.activeCourses : [],
       email: userData.email,
+      rut: userData.rut, // 🔑 RUT para vincular con calificaciones
       // Ensure assignedTeachers and teachingAssignments are also passed if they exist on userData
       assignedTeachers: userData.assignedTeachers,
       teachingAssignments: userData.teachingAssignments
