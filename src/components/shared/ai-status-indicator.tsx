@@ -9,6 +9,7 @@ export function AIStatusIndicator() {
   const [lastCheck, setLastCheck] = useState<string>('');
 
   useEffect(() => {
+    let isActive = true; // evita setState después de unmount
     const checkAIStatus = async () => {
       try {
         setAiStatus('checking');
@@ -37,25 +38,30 @@ export function AIStatusIndicator() {
         }
         
         const data = await response.json();
+        if (!isActive) return;
         setAiStatus(data.isActive ? 'active' : 'inactive');
         setStatusMessage(data.reason || 'Estado desconocido');
         setLastCheck(new Date().toLocaleTimeString());
         console.log('✅ AI Status Check:', data);
       } catch (error) {
-        console.error('❌ Error checking AI status:', error);
-        
+        // Determinar el tipo de error para mensaje más específico y logging adecuado
         // Determinar el tipo de error para mensaje más específico
         let errorMessage = 'Error de conexión';
         if (error instanceof Error) {
           if (error.name === 'AbortError') {
             errorMessage = 'Timeout - Servidor no responde';
+            // No spamear consola en abortos esperados por timeout
+            console.debug('⏱️ AI status check aborted (timeout).');
           } else if (error.message.includes('Failed to fetch')) {
             errorMessage = 'No se puede conectar al servidor';
           } else {
             errorMessage = error.message;
           }
+        } else {
+          console.error('❌ Error checking AI status (unknown error type):', error);
         }
         
+        if (!isActive) return;
         setAiStatus('inactive');
         setStatusMessage(errorMessage);
         setLastCheck(new Date().toLocaleTimeString());
@@ -68,7 +74,10 @@ export function AIStatusIndicator() {
     // Check every 30 seconds for better responsiveness
     const interval = setInterval(checkAIStatus, 30000);
     
-    return () => clearInterval(interval);
+    return () => {
+      isActive = false;
+      clearInterval(interval);
+    };
   }, []);
 
   const getStatusInfo = () => {
@@ -95,7 +104,7 @@ export function AIStatusIndicator() {
           ring: 'ring-red-200',
           animate: '',
           title: '❌ IA Inactiva',
-          description: `${statusMessage}\nÚltima verificación: ${lastCheck}\n\nPara activar la IA:\n1. Configura GOOGLE_API_KEY en .env.local\n2. Reinicia el servidor de desarrollo`
+          description: `${statusMessage}\nÚltima verificación: ${lastCheck}\n\nPara activar la IA:\n1. Configura GOOGLE_AI_API_KEY (recomendado) o GOOGLE_API_KEY/GEMINI_API_KEY en .env.local\n2. Reinicia el servidor de desarrollo`
         };
       default:
         return {

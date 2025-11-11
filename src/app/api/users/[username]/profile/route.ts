@@ -11,6 +11,7 @@ interface UserProfile {
   email: string;
   role: 'student' | 'teacher' | 'admin';
   fullName?: string;
+  rut?: string; // RUT del estudiante para vincular con calificaciones
   activeCourses?: string[];
   activeCourseNames?: string[];
   teachingSubjects?: string[];
@@ -32,6 +33,18 @@ const mockUsers: UserProfile[] = [
     teachingSubjects: ['Ciencias Naturales', 'Historia, Geografía y Ciencias Sociales', 'Lenguaje y Comunicación', 'Matemáticas'],
     createdAt: '2024-01-15T08:00:00Z',
     updatedAt: '2024-12-20T10:30:00Z',
+  },
+  {
+    id: 'user-sofia-001',
+    username: 'sofia',
+    email: 'sofía.gonzález@student.cl',
+    role: 'student',
+    fullName: 'Sofía González González',
+    rut: '10000000-8', // RUT para vincular con calificaciones en Firebase
+    enrolledCourses: ['1ro Básico A'],
+    activeCourseNames: ['1ro Básico A'],
+    createdAt: '2024-02-10T09:15:00Z',
+    updatedAt: '2024-12-20T14:45:00Z',
   },
   {
     id: 'user-felipe-001',

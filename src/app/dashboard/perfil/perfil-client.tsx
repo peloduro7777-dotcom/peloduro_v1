@@ -7,7 +7,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Progress } from '@/components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { UserCircle, BarChart3, History as HistoryIcon, Download, Trash2, Edit3, Award, Percent, Newspaper, Network, FileQuestion, Upload, Camera, Shield, Crown, GraduationCap, CheckCircle, AlertTriangle } from 'lucide-react';
+import { UserCircle, UserCircle2, BarChart3, History as HistoryIcon, Download, Trash2, Edit3, Award, Percent, Newspaper, Network, FileQuestion, Upload, Camera, Shield, Crown, GraduationCap, CheckCircle, AlertTriangle } from 'lucide-react';
 import type { UserProfile, SubjectProgress, EvaluationHistoryItem } from '@/lib/types';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
@@ -18,6 +18,7 @@ import type { UserProfile as BackendUserProfile, Course, Subject } from '@/servi
 import { getAllAvailableSubjects } from '@/lib/subjects-colors';
 import { getSubjectsForCourse as getBooksSubjectsForCourse, getAllCourses as getAllBooksCourses } from '@/lib/books-data';
 import { contentDB } from '@/lib/sql-content';
+import MonitoInteractivo from '@/components/monito-interactivo';
 
 // Interface para información académica del estudiante
 interface StudentCourseInfo {
@@ -1650,8 +1651,16 @@ export default function PerfilClient() {
   }
 
   return (
-    <div className="max-w-6xl mx-auto space-y-8">
-      {/* ✨ SECCIÓN DE PERFIL PERSONAL MODERNA CON GRADIENTE NEGRO A AZUL ✨ */}
+    <>
+      {/* 🤖 MONITO INTERACTIVO FLOTANTE - Capa global superior derecha */}
+      <div className="hidden xl:block fixed top-16 right-8 z-40 overflow-visible pointer-events-none">
+        <div className="relative w-96 h-96 pointer-events-auto">
+          <MonitoInteractivo />
+        </div>
+      </div>
+
+      <div className="relative max-w-7xl mx-auto space-y-8">
+        {/* ✨ SECCIÓN DE PERFIL PERSONAL MODERNA CON GRADIENTE NEGRO A AZUL ✨ */}
       <Card className="shadow-lg bg-gradient-to-br from-gray-100 via-blue-50 to-indigo-100 dark:from-slate-900 dark:via-slate-800 dark:to-slate-700 text-gray-800 dark:text-white border border-gray-200 dark:border-slate-600">
         <CardContent className="p-8">
           <div className="flex items-center gap-4 mb-8">
@@ -1664,7 +1673,7 @@ export default function PerfilClient() {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             
-            {/* 📸 FOTO DE PERFIL - Columna izquierda - EXTRA GRANDE */}
+            {/* 📸 FOTO DE PERFIL - Columna izquierda */}
             <div className="lg:col-span-3 flex flex-col items-center justify-center space-y-4 pt-2">
               {/* Título de la foto de perfil */}
               <div className="text-center mb-2">
@@ -1677,7 +1686,7 @@ export default function PerfilClient() {
                 className="relative group cursor-pointer"
                 onClick={() => !isUploadingImage && document.getElementById('profile-image-upload')?.click()}
               >
-                <div className="relative w-56 h-56 rounded-full overflow-hidden ring-4 ring-blue-300 shadow-xl bg-gradient-to-br from-blue-400 to-purple-500">
+                <div className="relative w-48 h-48 rounded-full overflow-hidden ring-4 ring-blue-300 shadow-xl bg-gradient-to-br from-blue-400 to-purple-500">
                   {profileImage ? (
                     <img 
                       src={profileImage} 
@@ -1686,15 +1695,15 @@ export default function PerfilClient() {
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-blue-500 to-purple-600">
-                      <GraduationCap className="w-32 h-32 text-white" />
+                      <UserCircle2 className="w-24 h-24 text-white" />
                     </div>
                   )}
                   
                   <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
                     {isUploadingImage ? (
-                      <div className="w-14 h-14 border-4 border-white border-t-transparent rounded-full animate-spin"></div>
+                      <div className="w-12 h-12 border-4 border-white border-t-transparent rounded-full animate-spin"></div>
                     ) : (
-                      <Camera className="w-14 h-14 text-white" />
+                      <Camera className="w-12 h-12 text-white" />
                     )}
                   </div>
                 </div>
@@ -1815,7 +1824,7 @@ export default function PerfilClient() {
               </div>
             </div>
 
-            {/* 🎓 DATOS ACADÉMICOS - Columna derecha */}
+            {/* 🎓 DATOS ACADÉMICOS - Columna centro-derecha */}
             <div className="lg:col-span-5">
               <div className="bg-gray-200/50 dark:bg-slate-800/80 backdrop-blur-sm rounded-xl p-6 border border-gray-300 dark:border-slate-600/50 shadow-lg dark:shadow-slate-900/30">
                 <div className="flex items-center gap-3 mb-4">
@@ -1927,11 +1936,6 @@ export default function PerfilClient() {
                                 <Badge variant="outline" className="text-xs font-semibold bg-blue-50 text-blue-700 border-blue-200 dark:bg-blue-900/50 dark:text-blue-300 dark:border-blue-700">
                                   {studentInfo.courseName} - {translate('userManagementSection')} {studentInfo.sectionName}
                                 </Badge>
-                                {!studentInfo.hasAssignment && (
-                                  <Badge variant="secondary" className="text-xs">
-                                    Por defecto
-                                  </Badge>
-                                )}
                               </div>
                               
                               {/* Asignaturas */}
@@ -1958,12 +1962,6 @@ export default function PerfilClient() {
                                       );
                                     })}
                                   </div>
-                                </div>
-                              )}
-                              
-                              {!studentInfo.hasAssignment && (
-                                <div className="text-xs text-gray-500 dark:text-gray-400">
-                                  ⚠️ Datos basados en configuración por defecto. Contacta al administrador para asignación específica.
                                 </div>
                               )}
                             </div>
@@ -2169,6 +2167,7 @@ export default function PerfilClient() {
           )}
         </CardContent>
       </Card>
-    </div>
+      </div>
+    </>
   );
 }

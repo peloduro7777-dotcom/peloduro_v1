@@ -22,6 +22,7 @@ export interface User {
   displayName: string;
   activeCourses: string[]; // Cursos a los que tiene acceso (will become array of course IDs)
   email?: string;
+  rut?: string; // RUT del estudiante para vincular con calificaciones en Firebase
   // For students: their assigned teachers by subject
   assignedTeachers?: Record<string, string>; // { subject: teacherUsername } (will become teacher IDs)
   // For teachers: subjects they teach and in which courses
